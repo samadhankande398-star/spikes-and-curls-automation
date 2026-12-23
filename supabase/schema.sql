@@ -331,3 +331,10 @@ CREATE POLICY "Public read stylists" ON public.stylists FOR SELECT USING (true);
 CREATE POLICY "Public manage stylists" ON public.stylists FOR ALL USING (true);
 CREATE POLICY "Public read bookings" ON public.bookings FOR SELECT USING (true);
 CREATE POLICY "Public update bookings" ON public.bookings FOR UPDATE USING (true);
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, UPDATE ON public.salons TO anon, authenticated;
+GRANT SELECT ON public.services TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.stylists TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.bookings TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;

@@ -41,7 +41,7 @@ class OverlayPopupService : Service() {
 
         var initialY = 0
         var initialTouchY = 0f
-        val dragListener = View.OnTouchListener { _, event ->
+        val dragListener: (View, MotionEvent) -> Boolean = { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialY = params.y
