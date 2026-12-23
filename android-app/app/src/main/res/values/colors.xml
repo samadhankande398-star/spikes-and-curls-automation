@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_dark">#111214</color>
+    <color name="brand_dark_elevated">#1B1C20</color>
+    <color name="brand_primary">#E0531F</color>
+    <color name="brand_gold">#D4A853</color>
+    <color name="brand_ivory">#FAF8F5</color>
+    <color name="text_light">#F7F5F0</color>
+    <color name="text_muted_dark">#B5B2AA</color>
+    <color name="slot_free_bg">#16A34A</color>
+    <color name="slot_booked_bg">#DC2626</color>
+</resources>
