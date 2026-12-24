@@ -102,17 +102,17 @@ class MainActivity : AppCompatActivity() {
         header.addView(testCallBtn)
         root.addView(header)
 
-        // 3-Tab Bar: Bookings | Staff | ⚙
+        // 3-Tab Bar: Equal 1/3rd width each so Bookings | Staff | ⚙ NEVER clip or cut off!
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            weightSum = 2.5f
+            weightSum = 3f
             setBackgroundColor(Color.parseColor("#16171B"))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         tabBookingsBtn = makeTabButton("Bookings", 0, 1f)
         tabStaffBtn = makeTabButton("Staff", 1, 1f)
-        tabSettingsBtn = makeTabButton("⚙", 2, 0.5f).apply {
-            textSize = 17f
+        tabSettingsBtn = makeTabButton("⚙", 2, 1f).apply {
+            textSize = 18f
             contentDescription = "Settings"
         }
         tabBar.addView(tabBookingsBtn)
@@ -138,11 +138,10 @@ class MainActivity : AppCompatActivity() {
         gravity = Gravity.CENTER
         textSize = 13f
         isSingleLine = true
-        minHeight = dp(44)
         setTypeface(null, Typeface.BOLD)
-        setPadding(dp(8), dp(10), dp(8), dp(10))
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
-            marginEnd = if (idx < 2) dp(6) else 0
+        setPadding(dp(4), dp(12), dp(4), dp(12))
+        layoutParams = LinearLayout.LayoutParams(0, dp(48), weight).apply {
+            marginEnd = if (idx < 2) dp(8) else 0
         }
         setOnClickListener {
             activeTab = idx
@@ -649,6 +648,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        // Simple Test Phone & Save (Supabase keys already pre-configured!)
         val cfgCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
@@ -658,46 +658,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
         cfgCard.addView(TextView(this).apply {
-            text = "Salon Connection & Behavior"
+            text = "Testing Phone Number"
             setTextColor(Color.parseColor("#D4A853"))
-            textSize = 15f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         })
 
-        val autoCleanSw = SwitchCompat(this).apply {
-            text = "Auto-Delete Completed Bookings"
-            setTextColor(Color.WHITE)
-            isChecked = SalonConfig.isAutoCleanEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, checked -> SalonConfig.setAutoClean(this@MainActivity, checked) }
-        }
-        val testModeSw = SwitchCompat(this).apply {
-            text = "Test Mode (Safe Testing)"
-            setTextColor(Color.WHITE)
-            isChecked = SalonConfig.isTestMode(this@MainActivity)
-        }
-        cfgCard.addView(autoCleanSw)
-        cfgCard.addView(testModeSw)
-
-        val urlEt = makeInput("Supabase URL", SalonConfig.getSupabaseUrl(this))
-        val keyEt = makeInput("Supabase Anon Key", SalonConfig.getSupabaseKey(this))
         val testPhoneEt = makeInput("Test Phone (10 digits)", SalonConfig.getTestPhone(this))
 
-        val saveBtn = makePill("Save Settings", R.drawable.bg_pill_primary, "#FFFFFF").apply {
+        val saveBtn = makePill("Save Test Phone", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(10) }
             setOnClickListener {
                 SalonConfig.saveSettings(
                     this@MainActivity,
-                    urlEt.text.toString(),
-                    keyEt.text.toString(),
+                    SalonConfig.getSupabaseUrl(this@MainActivity),
+                    SalonConfig.getSupabaseKey(this@MainActivity),
                     testPhoneEt.text.toString(),
-                    testModeSw.isChecked
+                    true
                 )
-                Toast.makeText(this@MainActivity, "Settings saved!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Saved!", Toast.LENGTH_SHORT).show()
             }
         }
-        cfgCard.addView(urlEt); cfgCard.addView(keyEt); cfgCard.addView(testPhoneEt); cfgCard.addView(saveBtn)
+        cfgCard.addView(testPhoneEt); cfgCard.addView(saveBtn)
         contentContainer.addView(cfgCard)
     }
 

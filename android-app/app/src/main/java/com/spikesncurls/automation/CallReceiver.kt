@@ -19,8 +19,8 @@ class CallReceiver : BroadcastReceiver() {
         const val EXTRA_PHONE = "extra_phone"
         const val EXTRA_IS_DEMO = "extra_is_demo"
         const val LOCK_CHANNEL_ID = "spikes_curls_lock_call"
-        private var lastHandledPhone: String = ""
-        private var lastHandledAt: Long = 0L
+        private var lastTriggerAt: Long = 0L
+        private var lastTriggerPhone: String = ""
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -30,7 +30,6 @@ class CallReceiver : BroadcastReceiver() {
         val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
 
-        // Ignore stale/queued broadcasts if phone is already IDLE
         @Suppress("DEPRECATION")
         if (stateStr == TelephonyManager.EXTRA_STATE_IDLE || tm.callState == TelephonyManager.CALL_STATE_IDLE) {
             return
@@ -40,22 +39,24 @@ class CallReceiver : BroadcastReceiver() {
             return
         }
 
-        // Real call number capture: broadcast extra -> CallLog fallback
         @Suppress("DEPRECATION")
         var caller = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER).orEmpty()
         if (caller.isBlank()) {
             caller = readLastCallLogNumber(context)
         }
         val norm = SlotEngine.normalizePhone10(caller)
-        if (norm.length < 10) return
+        val displayPhone = if (norm.length >= 10) norm else ""
 
-        // Deduplicate 2nd broadcast (RINGING -> OFFHOOK) for same number within 15s
+        // Deduplicate multiple broadcasts within 10s (unless a blank number just got resolved to a real 10-digit number!)
         val now = System.currentTimeMillis()
-        if (norm == lastHandledPhone && (now - lastHandledAt) < 15_000L) return
-        lastHandledPhone = norm
-        lastHandledAt = now
+        if ((now - lastTriggerAt) < 10_000L && (displayPhone == lastTriggerPhone || displayPhone.isBlank())) {
+            return
+        }
+        lastTriggerAt = now
+        lastTriggerPhone = displayPhone
 
-        launchBookingPopup(context, norm, isDemo = false)
+        // ALWAYS show popup on real incoming call even if Android hid the number on first RINGING broadcast
+        launchBookingPopup(context, displayPhone, isDemo = false)
     }
 
     private fun readLastCallLogNumber(ctx: Context): String {
@@ -110,10 +111,11 @@ class CallReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val labelPhone = phone10.ifBlank { "New Customer" }
         val notif = NotificationCompat.Builder(context, LOCK_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Incoming Salon Call: $phone10")
-            .setContentText("Tap to open Spikes & Curls Booking Sheet")
+            .setContentTitle("Incoming Salon Call: $labelPhone")
+            .setContentText("Tap to open Spikes & Curls Booking")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

@@ -59,7 +59,7 @@ class BookingPopupController(
     private lateinit var step2Scroll: ScrollView
     private lateinit var returningTv: TextView
     private lateinit var nameInput: EditText
-    private lateinit var phoneTv: TextView
+    private lateinit var phoneInput: EditText
     private lateinit var dateStrip: LinearLayout
     private lateinit var catStrip: LinearLayout
     private lateinit var serviceListContainer: LinearLayout
@@ -126,7 +126,7 @@ class BookingPopupController(
             setPadding(0, dp(6), 0, dp(4))
         }
         val callerHeading = TextView(ctx).apply {
-            text = "Incoming Call: $callerPhone"
+            text = "Incoming Call: " + callerPhone.ifBlank { "Live Caller" }
             setTextColor(Color.WHITE)
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
@@ -179,12 +179,19 @@ class BookingPopupController(
             setPadding(0, dp(4), 0, dp(8))
         }
 
-        phoneTv = TextView(ctx).apply {
-            text = "Phone: $callerPhone"
+        phoneInput = EditText(ctx).apply {
+            hint = "10-digit Customer Phone *"
+            setText(callerPhone)
+            setHintTextColor(Color.parseColor("#8A8D96"))
             setTextColor(Color.parseColor("#D4A853"))
-            textSize = 12f
+            setBackgroundColor(Color.parseColor("#25272D"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
         }
-        body.addView(phoneTv)
+        body.addView(phoneInput)
 
         nameInput = EditText(ctx).apply {
             hint = "Customer Name *"
@@ -503,6 +510,11 @@ class BookingPopupController(
 
     private fun handleConfirmBooking() {
         val cName = nameInput.text.toString().trim().ifBlank { "Walk-in / Call Guest" }
+        val cPhone = SlotEngine.normalizePhone10(phoneInput.text.toString()).ifBlank { callerPhone }
+        if (cPhone.length < 10) {
+            Toast.makeText(ctx, "Please enter a valid 10-digit phone number", Toast.LENGTH_SHORT).show()
+            return
+        }
         val svc = selectedService ?: return
         val st = selectedStylist ?: return
         val slot = selectedSlot ?: run {
@@ -513,7 +525,7 @@ class BookingPopupController(
         confirmBtn.text = "Booking..."
         scope.launch {
             val (ok, msg) = SupabaseApi.createBookingSafe(
-                ctx, selectedDate, slot.startMin, svc.durationMinutes, cName, callerPhone, svc, st.id
+                ctx, selectedDate, slot.startMin, svc.durationMinutes, cName, cPhone, svc, st.id
             )
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             if (ok) {

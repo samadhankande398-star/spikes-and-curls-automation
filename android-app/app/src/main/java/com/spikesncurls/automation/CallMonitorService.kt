@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 
 class CallMonitorService : Service() {
@@ -18,10 +20,23 @@ class CallMonitorService : Service() {
         const val NOTIF_ID = 1001
     }
 
+    private var dynamicReceiver: CallReceiver? = null
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
         startForeground(NOTIF_ID, buildNotification())
+        // Register dynamically so OEM phones (Redmi/Realme/Vivo/Samsung) always deliver real call broadcasts
+        dynamicReceiver = CallReceiver()
+        registerReceiver(dynamicReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED))
+    }
+
+    override fun onDestroy() {
+        dynamicReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        dynamicReceiver = null
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
