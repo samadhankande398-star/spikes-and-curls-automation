@@ -25,6 +25,7 @@ class CallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+        if (!SalonConfig.isPopupEnabled(context)) return
 
         val stateStr = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager

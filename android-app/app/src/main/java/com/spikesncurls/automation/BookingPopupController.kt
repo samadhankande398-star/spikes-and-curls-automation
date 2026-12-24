@@ -151,7 +151,11 @@ class BookingPopupController(
             gravity = Gravity.CENTER
             setOnClickListener {
                 step1Box.visibility = View.GONE
+                val targetH = (ctx.resources.displayMetrics.heightPixels * sizeFractions[sizeIndex]).toInt()
+                step2Scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, targetH)
                 step2Scroll.visibility = View.VISIBLE
+                step2Scroll.requestLayout()
+                rootLayout.requestLayout()
                 onResizeHeight?.invoke(sizeFractions[sizeIndex])
             }
         }
@@ -162,10 +166,11 @@ class BookingPopupController(
         step1Box.addView(step1Btns)
         rootLayout.addView(step1Box)
 
-        // STEP 2: Full Booking Panel
+        // STEP 2: Full Booking Panel (Explicit non-zero height so it always expands cleanly)
+        val initialScrollH = (ctx.resources.displayMetrics.heightPixels * sizeFractions[sizeIndex]).toInt()
         step2Scroll = ScrollView(ctx).apply {
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, initialScrollH)
         }
         val body = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -584,6 +589,8 @@ class BookingPopupController(
 
     fun setScrollHeight(px: Int) {
         step2Scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px)
+        step2Scroll.requestLayout()
+        rootLayout.requestLayout()
     }
 
     private fun dp(v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()

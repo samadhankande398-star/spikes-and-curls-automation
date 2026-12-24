@@ -9,6 +9,7 @@ object SalonConfig {
     private const val KEY_TEST_PHONE = "test_phone"
     private const val KEY_TEST_MODE = "test_mode"
     private const val KEY_AUTO_CLEAN = "auto_clean_completed"
+    private const val KEY_POPUP_ENABLED = "popup_enabled"
 
     const val SALON_ID = "spikes-n-curls-nashik"
     const val DEFAULT_SUPABASE_URL = "https://yxwnwyzzfxaqoitfbmeo.supabase.co"
@@ -38,6 +39,16 @@ object SalonConfig {
     fun setAutoClean(ctx: Context, enabled: Boolean) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_AUTO_CLEAN, enabled)
+            .apply()
+    }
+
+    fun isPopupEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_POPUP_ENABLED, true)
+
+    fun setPopupEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_POPUP_ENABLED, enabled)
             .apply()
     }
 

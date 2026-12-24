@@ -35,7 +35,8 @@ class MainActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var activeTab = 0 // 0=Bookings, 1=Staff, 2=Settings (⚙)
-    private var bookingDayFilter = "all" // all | today | tomorrow
+    private var bookingDayFilter = "all" // all | today | tomorrow | week
+    private var selectedStylistFilterId = "all"
 
     private lateinit var tabBookingsBtn: TextView
     private lateinit var tabStaffBtn: TextView
@@ -57,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildRootUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
             setBackgroundColor(Color.parseColor("#111214"))
         }
 
@@ -125,9 +127,11 @@ class MainActivity : AppCompatActivity() {
         text = label
         gravity = Gravity.CENTER
         textSize = 13f
+        isSingleLine = true
+        minHeight = dp(44)
         setTypeface(null, Typeface.BOLD)
         setPadding(dp(8), dp(10), dp(8), dp(10))
-        layoutParams = LinearLayout.LayoutParams(0, dp(42), weight).apply {
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
             marginEnd = if (idx < 2) dp(6) else 0
         }
         setOnClickListener {
@@ -184,9 +188,9 @@ class MainActivity : AppCompatActivity() {
             kpiRow.addView(kpiBox("Tomorrow", tomorrowCount.toString(), "#D4A853", 0f))
             contentContainer.addView(kpiRow)
 
-            // Stylist-wise Today & Tomorrow Count Strip
+            // Stylist-wise Today & Tomorrow Count Strip (Tap any stylist to filter their Today / Tomorrow / Week bookings)
             val stylistLoadLabel = TextView(this@MainActivity).apply {
-                text = "Stylist Load (Today / Tomorrow)"
+                text = "Tap a Stylist to View Their Today / Tomorrow / Week Bookings"
                 setTextColor(Color.parseColor("#B5B2AA"))
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
@@ -195,13 +199,39 @@ class MainActivity : AppCompatActivity() {
             contentContainer.addView(stylistLoadLabel)
 
             val stStrip = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            val allSel = selectedStylistFilterId == "all"
+            stStrip.addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(if (allSel) R.drawable.bg_pill_primary else R.drawable.bg_card_dark)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = "All Stylists"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Today: $todayCount • Tmrw: $tomorrowCount"
+                    setTextColor(Color.parseColor(if (allSel) "#FFFFFF" else "#D4A853"))
+                    textSize = 11f
+                })
+                setOnClickListener {
+                    selectedStylistFilterId = "all"
+                    renderActiveTab()
+                }
+            })
+
             stylists.forEach { st ->
                 val tCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == today }
                 val tmCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == tomorrow }
+                val isSel = selectedStylistFilterId == st.id
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.bg_card_dark)
-                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    setBackgroundResource(if (isSel) R.drawable.bg_pill_primary else R.drawable.bg_card_dark)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginEnd = dp(8)
                     }
@@ -213,9 +243,13 @@ class MainActivity : AppCompatActivity() {
                     })
                     addView(TextView(this@MainActivity).apply {
                         text = "Today: $tCnt • Tmrw: $tmCnt"
-                        setTextColor(Color.parseColor("#D4A853"))
+                        setTextColor(Color.parseColor(if (isSel) "#FFFFFF" else "#D4A853"))
                         textSize = 11f
                     })
+                    setOnClickListener {
+                        selectedStylistFilterId = st.id
+                        renderActiveTab()
+                    }
                 }
                 stStrip.addView(card)
             }
@@ -226,7 +260,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(12), 0, dp(4))
             }
-            listOf("all" to "All Active", "today" to "Today", "tomorrow" to "Tomorrow").forEach { (id, lbl) ->
+            listOf("today" to "Today", "tomorrow" to "Tomorrow", "week" to "This Week (7 Days)", "all" to "All Upcoming").forEach { (id, lbl) ->
                 val sel = bookingDayFilter == id
                 filterRow.addView(makePill(lbl, if (sel) R.drawable.bg_pill_gold else R.drawable.bg_pill_dark, if (sel) "#111214" else "#FFFFFF").apply {
                     setOnClickListener {
@@ -240,12 +274,16 @@ class MainActivity : AppCompatActivity() {
             })
             contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(filterRow) })
 
-            val filtered = allUpcoming.filter {
-                when (bookingDayFilter) {
-                    "today" -> it.bookingDate == today
-                    "tomorrow" -> it.bookingDate == tomorrow
+            val weekEndIso = SlotEngine.next7Days(null).last().first
+            val filtered = allUpcoming.filter { bk ->
+                val matchStylist = selectedStylistFilterId == "all" || bk.stylistId == selectedStylistFilterId
+                val matchDay = when (bookingDayFilter) {
+                    "today" -> bk.bookingDate == today
+                    "tomorrow" -> bk.bookingDate == tomorrow
+                    "week" -> bk.bookingDate in today..weekEndIso
                     else -> true
                 }
+                matchStylist && matchDay
             }
 
             if (filtered.isEmpty()) {
@@ -566,19 +604,59 @@ class MainActivity : AppCompatActivity() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isUnrestricted = pm.isIgnoringBatteryOptimizations(packageName)
 
+        // Master In-App Switch: Enable/Disable Call Popup anytime with 1 tap!
+        val masterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_card_dark)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = "Auto Call Popup (Master ON/OFF)"
+                setTextColor(Color.parseColor("#D4A853"))
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(SwitchCompat(this@MainActivity).apply {
+                isChecked = SalonConfig.isPopupEnabled(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    SalonConfig.setPopupEnabled(this@MainActivity, checked)
+                    Toast.makeText(this@MainActivity, if (checked) "Call Popup Enabled" else "Call Popup Disabled", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        contentContainer.addView(masterCard)
+
         contentContainer.addView(switchRow("Call Popup Overlay", hasOverlay) {
+            Toast.makeText(this, "Toggle 'Display over other apps' ON or OFF here", Toast.LENGTH_SHORT).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
         contentContainer.addView(switchRow("Phone & Call Log Access", hasPhone) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG), 501)
+            if (hasPhone) {
+                Toast.makeText(this, "Go to Permissions to turn Phone/Call Log OFF", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG), 501)
+            }
         })
         contentContainer.addView(switchRow("Lock-Screen Notifications", hasNotif) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (hasNotif) {
+                Toast.makeText(this, "Turn Notifications OFF/ON in App Info", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 502)
             }
         })
         contentContainer.addView(switchRow("Battery: Unrestricted", isUnrestricted) {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            if (isUnrestricted) {
+                Toast.makeText(this, "Change Battery optimization in App Info", Toast.LENGTH_LONG).show()
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }
         })
 
         // Supabase, Test Mode & Auto-Clean Switches
