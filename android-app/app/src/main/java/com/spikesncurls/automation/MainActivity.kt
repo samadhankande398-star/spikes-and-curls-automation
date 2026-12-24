@@ -25,8 +25,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -34,7 +37,8 @@ import kotlinx.coroutines.launch
 class MainActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var activeTab = 0 // 0=Bookings, 1=Staff, 2=Settings (⚙)
+    private var tabJob: Job? = null
+    private var activeTab = 0 // 0=Bookings, 1=Staff, 2=⚙
     private var bookingDayFilter = "all" // all | today | tomorrow | week
     private var selectedStylistFilterId = "all"
 
@@ -58,8 +62,14 @@ class MainActivity : AppCompatActivity() {
     private fun buildRootUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
             setBackgroundColor(Color.parseColor("#111214"))
+        }
+
+        // Handle status bar & navigation bar insets cleanly on all Android versions (no overlap!)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
 
         // Top App Header with Spikes & Curls Official Logo
@@ -74,7 +84,6 @@ class MainActivity : AppCompatActivity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(dp(116), dp(38))
         }
-        val spacer = ViewGroup.LayoutParams(0, 1)
         val midLabel = TextView(this).apply {
             text = "Owner Hub"
             setTextColor(Color.parseColor("#B5B2AA"))
@@ -93,15 +102,16 @@ class MainActivity : AppCompatActivity() {
         header.addView(testCallBtn)
         root.addView(header)
 
-        // 3-Tab Bar: Bookings | Staff | ⚙ (Settings icon without text)
+        // 3-Tab Bar: Bookings | Staff | ⚙
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            weightSum = 2.5f
             setBackgroundColor(Color.parseColor("#16171B"))
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         tabBookingsBtn = makeTabButton("Bookings", 0, 1f)
         tabStaffBtn = makeTabButton("Staff", 1, 1f)
-        tabSettingsBtn = makeTabButton("⚙", 2, 0.45f).apply {
+        tabSettingsBtn = makeTabButton("⚙", 2, 0.5f).apply {
             textSize = 17f
             contentDescription = "Settings"
         }
@@ -115,7 +125,7 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(24))
+            setPadding(dp(14), dp(14), dp(14), dp(28))
         }
         scroll.addView(contentContainer)
         root.addView(scroll)
@@ -150,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderActiveTab() {
+        tabJob?.cancel()
         updateTabColors()
         contentContainer.removeAllViews()
         when (activeTab) {
@@ -160,7 +171,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 1: UPGRADED BOOKING DASHBOARD (Today/Tomorrow, Stylist Load, Auto-Clean)
+    // TAB 1: BOOKINGS DASHBOARD (Clickable Stylist -> Today / Tomorrow / Week)
     // ------------------------------------------------------------------------
     private fun renderBookingsTab() {
         if (!SalonConfig.isConfigured(this)) {
@@ -171,26 +182,25 @@ class MainActivity : AppCompatActivity() {
         val today = SlotEngine.todayIso()
         val tomorrow = SlotEngine.tomorrowIso()
 
-        scope.launch {
+        tabJob = scope.launch {
             val allUpcoming = SupabaseApi.fetch7DayBookings(this@MainActivity).filter { it.status == "Confirmed" }
             val stylists = SupabaseApi.fetchStylists(this@MainActivity)
+            contentContainer.removeAllViews()
 
             val todayCount = allUpcoming.count { it.bookingDate == today }
             val tomorrowCount = allUpcoming.count { it.bookingDate == tomorrow }
 
-            // Top KPI Row: Total Active | Today | Tomorrow
             val kpiRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 weightSum = 3f
             }
-            kpiRow.addView(kpiBox("Active", allUpcoming.size.toString(), "#E0531F", 1f))
-            kpiRow.addView(kpiBox("Today", todayCount.toString(), "#16A34A", 1f))
+            kpiRow.addView(kpiBox("Active", allUpcoming.size.toString(), "#E0531F", 8f))
+            kpiRow.addView(kpiBox("Today", todayCount.toString(), "#16A34A", 8f))
             kpiRow.addView(kpiBox("Tomorrow", tomorrowCount.toString(), "#D4A853", 0f))
             contentContainer.addView(kpiRow)
 
-            // Stylist-wise Today & Tomorrow Count Strip (Tap any stylist to filter their Today / Tomorrow / Week bookings)
             val stylistLoadLabel = TextView(this@MainActivity).apply {
-                text = "Tap a Stylist to View Their Today / Tomorrow / Week Bookings"
+                text = "Tap a Stylist to View Today / Tomorrow / Week Bookings"
                 setTextColor(Color.parseColor("#B5B2AA"))
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
@@ -200,62 +210,22 @@ class MainActivity : AppCompatActivity() {
 
             val stStrip = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
             val allSel = selectedStylistFilterId == "all"
-            stStrip.addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundResource(if (allSel) R.drawable.bg_pill_primary else R.drawable.bg_card_dark)
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(8)
-                }
-                addView(TextView(this@MainActivity).apply {
-                    text = "All Stylists"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = "Today: $todayCount • Tmrw: $tomorrowCount"
-                    setTextColor(Color.parseColor(if (allSel) "#FFFFFF" else "#D4A853"))
-                    textSize = 11f
-                })
-                setOnClickListener {
-                    selectedStylistFilterId = "all"
-                    renderActiveTab()
-                }
+            stStrip.addView(stylistChipCard("All Stylists", "Today: $todayCount • Tmrw: $tomorrowCount", allSel) {
+                selectedStylistFilterId = "all"
+                renderActiveTab()
             })
 
             stylists.forEach { st ->
                 val tCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == today }
                 val tmCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == tomorrow }
                 val isSel = selectedStylistFilterId == st.id
-                val card = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(if (isSel) R.drawable.bg_pill_primary else R.drawable.bg_card_dark)
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(8)
-                    }
-                    addView(TextView(this@MainActivity).apply {
-                        text = st.name
-                        setTextColor(Color.WHITE)
-                        textSize = 13f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-                    addView(TextView(this@MainActivity).apply {
-                        text = "Today: $tCnt • Tmrw: $tmCnt"
-                        setTextColor(Color.parseColor(if (isSel) "#FFFFFF" else "#D4A853"))
-                        textSize = 11f
-                    })
-                    setOnClickListener {
-                        selectedStylistFilterId = st.id
-                        renderActiveTab()
-                    }
-                }
-                stStrip.addView(card)
+                stStrip.addView(stylistChipCard(st.name, "Today: $tCnt • Tmrw: $tmCnt", isSel) {
+                    selectedStylistFilterId = st.id
+                    renderActiveTab()
+                })
             }
             contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(stStrip) })
 
-            // Day-wise Filter Chips + Refresh
             val filterRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(12), 0, dp(4))
@@ -320,40 +290,62 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, 0, 0, dp(10))
                 })
 
-                val actions = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-                actions.addView(makePill("Done ✓", R.drawable.bg_slot_selected, "#FFFFFF").apply {
-                    setOnClickListener {
-                        scope.launch {
-                            val autoClean = SalonConfig.isAutoCleanEnabled(this@MainActivity)
-                            if (SupabaseApi.completeAndCleanupBooking(this@MainActivity, bk.id, autoClean)) {
-                                Toast.makeText(this@MainActivity, "Completed & cleared #${bk.id}", Toast.LENGTH_SHORT).show()
-                                renderActiveTab()
-                            }
+                // Equal-width 3-column action row so buttons NEVER clip on narrow screens
+                val actions = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    weightSum = 3f
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                actions.addView(makeEqualBtn("Done ✓", R.drawable.bg_slot_selected, "#FFFFFF", 6) {
+                    scope.launch {
+                        val autoClean = SalonConfig.isAutoCleanEnabled(this@MainActivity)
+                        if (SupabaseApi.completeAndCleanupBooking(this@MainActivity, bk.id, autoClean)) {
+                            Toast.makeText(this@MainActivity, "Completed & cleared #${bk.id}", Toast.LENGTH_SHORT).show()
+                            renderActiveTab()
                         }
                     }
                 })
-                actions.addView(makePill("Resched +30m", R.drawable.bg_pill_gold, "#111214").apply {
-                    setOnClickListener {
-                        scope.launch {
-                            val (ok, msg) = SupabaseApi.rescheduleBookingSafe(this@MainActivity, bk.id, bk.bookingDate, bk.startMin + 30, bk.stylistId)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                            if (ok) renderActiveTab()
-                        }
+                actions.addView(makeEqualBtn("+30m", R.drawable.bg_pill_gold, "#111214", 6) {
+                    scope.launch {
+                        val (ok, msg) = SupabaseApi.rescheduleBookingSafe(this@MainActivity, bk.id, bk.bookingDate, bk.startMin + 30, bk.stylistId)
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        if (ok) renderActiveTab()
                     }
                 })
-                actions.addView(makePill("Cancel", R.drawable.bg_slot_booked, "#FCA5A5").apply {
-                    setOnClickListener {
-                        scope.launch {
-                            if (SupabaseApi.cancelBooking(this@MainActivity, bk.id)) {
-                                Toast.makeText(this@MainActivity, "Cancelled #${bk.id}", Toast.LENGTH_SHORT).show()
-                                renderActiveTab()
-                            }
+                actions.addView(makeEqualBtn("Cancel", R.drawable.bg_slot_booked, "#FCA5A5", 0) {
+                    scope.launch {
+                        if (SupabaseApi.cancelBooking(this@MainActivity, bk.id)) {
+                            Toast.makeText(this@MainActivity, "Cancelled #${bk.id}", Toast.LENGTH_SHORT).show()
+                            renderActiveTab()
                         }
                     }
                 })
                 card.addView(actions)
                 contentContainer.addView(card)
             }
+        }
+    }
+
+    private fun stylistChipCard(title: String, sub: String, selected: Boolean, onClick: () -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(if (selected) R.drawable.bg_pill_primary else R.drawable.bg_card_dark)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = sub
+                setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#D4A853"))
+                textSize = 11f
+            })
+            setOnClickListener { onClick() }
         }
     }
 
@@ -381,7 +373,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 2: UPGRADED STAFF MANAGEMENT (12h AM/PM, Delete, Reassign Bookings)
+    // TAB 2: STAFF MANAGEMENT (Equal-width non-clipping buttons, 12h AM/PM)
     // ------------------------------------------------------------------------
     private fun renderStaffTab() {
         val addBtn = makePill("+ Add New Stylist / Staff", R.drawable.bg_pill_primary, "#FFFFFF").apply {
@@ -397,7 +389,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val today = SlotEngine.todayIso()
-        scope.launch {
+        tabJob = scope.launch {
             val staff = SupabaseApi.fetchStylists(this@MainActivity, includeInactive = true)
             val todayBookings = SupabaseApi.fetchBookingsForDate(this@MainActivity, today)
 
@@ -416,7 +408,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Header with avatar initial + name + active badge
                 val topRow = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -428,7 +419,7 @@ class MainActivity : AppCompatActivity() {
                     setBackgroundResource(R.drawable.bg_pill_gold)
                     textSize = 15f
                     setTypeface(null, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
                 }
                 val nameCol = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -470,30 +461,29 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, dp(8), 0, dp(10))
                 })
 
-                val btnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-                btnRow.addView(makePill(if (isOnLeaveToday) "Return Today" else "Leave Today", if (isOnLeaveToday) R.drawable.bg_slot_selected else R.drawable.bg_slot_booked, "#FFFFFF").apply {
-                    setOnClickListener {
-                        if (!isOnLeaveToday && bookedTodayCount > 0) {
-                            showReassignBookingsDialog(st, staff.filter { it.id != st.id && it.active && it.leaveDate != today }, today, markLeaveAfter = true)
-                        } else {
-                            scope.launch {
-                                SupabaseApi.setStylistLeaveToday(this@MainActivity, st.id, if (isOnLeaveToday) null else today)
-                                renderActiveTab()
-                            }
-                        }
-                    }
-                })
-                btnRow.addView(makePill("Edit Shift (12h)", R.drawable.bg_pill_gold, "#111214").apply {
-                    setOnClickListener {
-                        showEditShiftDialog(st, staff.filter { it.id != st.id && it.active }, bookedTodayCount, today)
-                    }
-                })
-                btnRow.addView(makePill(if (st.active) "Disable" else "Enable", R.drawable.bg_pill_dark, "#FFFFFF").apply {
-                    setOnClickListener {
+                // Equal-width 3-column button row so nothing ever overflows or cuts off!
+                val btnRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    weightSum = 3f
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                btnRow.addView(makeEqualBtn(if (isOnLeaveToday) "Return" else "Leave Today", if (isOnLeaveToday) R.drawable.bg_slot_selected else R.drawable.bg_slot_booked, "#FFFFFF", 6) {
+                    if (!isOnLeaveToday && bookedTodayCount > 0) {
+                        showReassignBookingsDialog(st, staff.filter { it.id != st.id && it.active && it.leaveDate != today }, today, markLeaveAfter = true)
+                    } else {
                         scope.launch {
-                            SupabaseApi.toggleStylistActive(this@MainActivity, st.id, !st.active)
+                            SupabaseApi.setStylistLeaveToday(this@MainActivity, st.id, if (isOnLeaveToday) null else today)
                             renderActiveTab()
                         }
+                    }
+                })
+                btnRow.addView(makeEqualBtn("Shift (12h)", R.drawable.bg_pill_gold, "#111214", 6) {
+                    showEditShiftDialog(st, staff.filter { it.id != st.id && it.active }, bookedTodayCount, today)
+                })
+                btnRow.addView(makeEqualBtn(if (st.active) "Disable" else "Enable", R.drawable.bg_pill_dark, "#FFFFFF", 0) {
+                    scope.launch {
+                        SupabaseApi.toggleStylistActive(this@MainActivity, st.id, !st.active)
+                        renderActiveTab()
                     }
                 })
                 card.addView(btnRow)
@@ -594,7 +584,7 @@ class MainActivity : AppCompatActivity() {
     // TAB 3: ⚙ SETTINGS & ON/OFF PERMISSION SWITCHES
     // ------------------------------------------------------------------------
     private fun renderSettingsTab() {
-        contentContainer.addView(infoCard("App Permissions & Automation Controls", "Toggle each permission and automation setting below. Green ON = active and ready."))
+        contentContainer.addView(infoCard("Permissions & Automation Controls", "Turn Call Popups ON/OFF anytime, or tap any permission switch to enable/disable it."))
 
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
@@ -630,19 +620,19 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer.addView(masterCard)
 
-        contentContainer.addView(switchRow("Call Popup Overlay", hasOverlay) {
+        contentContainer.addView(switchRow("Call Popup Overlay", if (hasOverlay) "ON — Tap to turn OFF/ON" else "OFF — Tap to allow", hasOverlay) {
             Toast.makeText(this, "Toggle 'Display over other apps' ON or OFF here", Toast.LENGTH_SHORT).show()
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-        contentContainer.addView(switchRow("Phone & Call Log Access", hasPhone) {
+        contentContainer.addView(switchRow("Phone & Call Log", if (hasPhone) "ON — Tap to manage in Settings" else "OFF — Tap to allow", hasPhone) {
             if (hasPhone) {
-                Toast.makeText(this, "Go to Permissions to turn Phone/Call Log OFF", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Open Permissions to turn Phone/Call Log OFF", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             } else {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG), 501)
             }
         })
-        contentContainer.addView(switchRow("Lock-Screen Notifications", hasNotif) {
+        contentContainer.addView(switchRow("Lock-Screen Notifications", if (hasNotif) "ON — Tap to manage in Settings" else "OFF — Tap to allow", hasNotif) {
             if (hasNotif) {
                 Toast.makeText(this, "Turn Notifications OFF/ON in App Info", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -650,16 +640,15 @@ class MainActivity : AppCompatActivity() {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 502)
             }
         })
-        contentContainer.addView(switchRow("Battery: Unrestricted", isUnrestricted) {
+        contentContainer.addView(switchRow("Battery: Unrestricted", if (isUnrestricted) "ON — Tap to change in App Info" else "OFF — Tap to allow", isUnrestricted) {
             if (isUnrestricted) {
-                Toast.makeText(this, "Change Battery optimization in App Info", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Change Battery mode in App Info", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             } else {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }
         })
 
-        // Supabase, Test Mode & Auto-Clean Switches
         val cfgCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
@@ -712,7 +701,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(cfgCard)
     }
 
-    private fun switchRow(label: String, granted: Boolean, onToggle: () -> Unit): LinearLayout {
+    private fun switchRow(label: String, subLabel: String, granted: Boolean, onToggle: () -> Unit): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -721,12 +710,22 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
-            addView(TextView(this@MainActivity).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+            val textCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = subLabel
+                    setTextColor(Color.parseColor(if (granted) "#86EFAC" else "#FCA5A5"))
+                    textSize = 11f
+                })
+            }
+            addView(textCol)
             addView(SwitchCompat(this@MainActivity).apply {
                 isChecked = granted
                 setOnClickListener {
@@ -734,6 +733,23 @@ class MainActivity : AppCompatActivity() {
                     onToggle()
                 }
             })
+        }
+    }
+
+    private fun makeEqualBtn(label: String, bgResId: Int, fgHex: String, marginEndDp: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.parseColor(fgHex))
+            setBackgroundResource(bgResId)
+            textSize = 12f
+            isSingleLine = true
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(6), dp(9), dp(6), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+            }
+            setOnClickListener { onClick() }
         }
     }
 

@@ -50,8 +50,8 @@ class BookingPopupController(
     private var multiBookingCount: Int = 0
     private var keepOpenForMulti: Boolean = false
 
-    private var sizeIndex = 1 // 0=S(36%), 1=M(50%), 2=L(70%)
-    private val sizeFractions = floatArrayOf(0.36f, 0.50f, 0.70f)
+    private var sizeIndex = 1 // 0=S(42%), 1=M(58%), 2=L(76%)
+    private val sizeFractions = floatArrayOf(0.42f, 0.58f, 0.76f)
     private val sizeLabels = arrayOf("S", "M", "L")
 
     private lateinit var rootLayout: LinearLayout
@@ -140,23 +140,25 @@ class BookingPopupController(
         val step1Btns = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 2f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val privateBtn = makePill("Private Call", R.drawable.bg_pill_dark, "#B5B2AA").apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(8) }
             gravity = Gravity.CENTER
+            isClickable = true
             setOnClickListener { destroy() }
         }
         val customerBtn = makePill("Customer Booking", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
             gravity = Gravity.CENTER
+            isClickable = true
             setOnClickListener {
                 step1Box.visibility = View.GONE
-                val targetH = (ctx.resources.displayMetrics.heightPixels * sizeFractions[sizeIndex]).toInt()
-                step2Scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, targetH)
+                step2Scroll.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
                 step2Scroll.visibility = View.VISIBLE
+                onResizeHeight?.invoke(sizeFractions[sizeIndex])
                 step2Scroll.requestLayout()
                 rootLayout.requestLayout()
-                onResizeHeight?.invoke(sizeFractions[sizeIndex])
             }
         }
         step1Btns.addView(privateBtn)

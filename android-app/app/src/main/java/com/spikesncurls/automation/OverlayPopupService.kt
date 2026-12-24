@@ -36,7 +36,7 @@ class OverlayPopupService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 120
+            y = 100
         }
 
         var initialY = 0
@@ -50,7 +50,9 @@ class OverlayPopupService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    overlayView?.let { wm.updateViewLayout(it, params) }
+                    overlayView?.let {
+                        try { wm.updateViewLayout(it, params) } catch (_: Exception) {}
+                    }
                     true
                 }
                 else -> false
@@ -63,8 +65,11 @@ class OverlayPopupService : Service() {
             isDemo = isDemo,
             onDismiss = { stopSelf() },
             onResizeHeight = { fraction ->
-                controller?.setScrollHeight((screenH * fraction).toInt())
-                overlayView?.let { wm.updateViewLayout(it, params) }
+                // Explicitly set WindowManager pixel height so Step 2 always expands cleanly!
+                params.height = (screenH * fraction).toInt()
+                overlayView?.let {
+                    try { wm.updateViewLayout(it, params) } catch (_: Exception) {}
+                }
             },
             onDragTouch = dragListener
         )
