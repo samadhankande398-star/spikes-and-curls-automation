@@ -331,10 +331,63 @@ CREATE POLICY "Public read stylists" ON public.stylists FOR SELECT USING (true);
 CREATE POLICY "Public manage stylists" ON public.stylists FOR ALL USING (true);
 CREATE POLICY "Public read bookings" ON public.bookings FOR SELECT USING (true);
 CREATE POLICY "Public update bookings" ON public.bookings FOR UPDATE USING (true);
+CREATE POLICY "Public delete bookings" ON public.bookings FOR DELETE USING (true);
+
+-- ============================================================================
+-- RPC 4: reassign_stylist_bookings (Move today's bookings when stylist takes leave/shift change)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.reassign_stylist_bookings(
+  p_from_stylist_id TEXT,
+  p_to_stylist_id TEXT,
+  p_booking_date DATE
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_to_name TEXT;
+  v_moved INTEGER := 0;
+BEGIN
+  SELECT name INTO v_to_name FROM public.stylists WHERE id = p_to_stylist_id AND active = TRUE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Target stylist not found or inactive.');
+  END IF;
+
+  UPDATE public.bookings
+  SET stylist_id = p_to_stylist_id,
+      stylist_name = v_to_name
+  WHERE stylist_id = p_from_stylist_id
+    AND booking_date = p_booking_date
+    AND status = 'Confirmed';
+
+  GET DIAGNOSTICS v_moved = ROW_COUNT;
+  RETURN jsonb_build_object('ok', true, 'moved_count', v_moved, 'to_stylist', v_to_name);
+END;
+$$;
+
+-- ============================================================================
+-- RPC 5: cleanup_completed_bookings (Auto-delete Completed/Cancelled bookings)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.cleanup_completed_bookings(p_salon_id TEXT)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_deleted INTEGER := 0;
+BEGIN
+  DELETE FROM public.bookings
+  WHERE salon_id = p_salon_id
+    AND status IN ('Completed', 'Cancelled');
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$$;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, UPDATE ON public.salons TO anon, authenticated;
 GRANT SELECT ON public.services TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.stylists TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE ON public.bookings TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.bookings TO anon, authenticated;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;

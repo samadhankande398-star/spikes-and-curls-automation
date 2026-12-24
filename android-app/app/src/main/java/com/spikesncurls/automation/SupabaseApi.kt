@@ -290,4 +290,40 @@ object SupabaseApi {
         val (code, _) = request(ctx, "POST", "/rest/v1/stylists", body, "return=minimal")
         code in 200..299
     }
+
+    suspend fun deleteStylist(ctx: Context, stylistId: String): Boolean = withContext(Dispatchers.IO) {
+        val (code, _) = request(ctx, "DELETE", "/rest/v1/stylists?id=eq.$stylistId")
+        code in 200..299
+    }
+
+    suspend fun completeAndCleanupBooking(ctx: Context, bookingId: Long, autoCleanup: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("status", "Completed").toString()
+        val (code, _) = request(ctx, "PATCH", "/rest/v1/bookings?id=eq.$bookingId", body)
+        if (code in 200..299 && autoCleanup) {
+            val payload = JSONObject().put("p_salon_id", SalonConfig.SALON_ID).toString()
+            request(ctx, "POST", "/rest/v1/rpc/cleanup_completed_bookings", payload)
+        }
+        code in 200..299
+    }
+
+    suspend fun reassignStylistBookings(
+        ctx: Context,
+        fromStylistId: String,
+        toStylistId: String,
+        dateIso: String
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("p_from_stylist_id", fromStylistId)
+            .put("p_to_stylist_id", toStylistId)
+            .put("p_booking_date", dateIso)
+            .toString()
+        val (code, raw) = request(ctx, "POST", "/rest/v1/rpc/reassign_stylist_bookings", payload)
+        if (code !in 200..299) return@withContext false to "Error ($code)"
+        val res = JSONObject(raw)
+        if (res.optBoolean("ok", false)) {
+            true to "Moved ${res.optInt("moved_count", 0)} booking(s) to ${res.optString("to_stylist")}"
+        } else {
+            false to res.optString("error", "Reassign failed")
+        }
+    }
 }

@@ -1,6 +1,5 @@
 package com.spikesncurls.automation
 
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,10 +12,12 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.widget.SwitchCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +47,8 @@ class BookingPopupController(
     private var selectedSlot: SlotItem? = null
     private var activeBookedSlot: BookingItem? = null
     private var rescheduleTargetBooking: BookingItem? = null
+    private var multiBookingCount: Int = 0
+    private var keepOpenForMulti: Boolean = false
 
     private var sizeIndex = 1 // 0=S(36%), 1=M(50%), 2=L(70%)
     private val sizeFractions = floatArrayOf(0.36f, 0.50f, 0.70f)
@@ -66,6 +69,7 @@ class BookingPopupController(
     private lateinit var redActionBar: LinearLayout
     private lateinit var redActionTitle: TextView
     private lateinit var confirmBtn: TextView
+    private lateinit var multiStatusTv: TextView
 
     fun buildView(): View {
         rootLayout = LinearLayout(ctx).apply {
@@ -74,7 +78,7 @@ class BookingPopupController(
             setPadding(dp(14), dp(12), dp(14), dp(14))
         }
 
-        // Top Dark Draggable Bar
+        // Top Dark Draggable Bar with Spikes & Curls Logo
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -82,17 +86,24 @@ class BookingPopupController(
             if (onDragTouch != null) setOnTouchListener(onDragTouch)
         }
 
+        val logoImg = ImageView(ctx).apply {
+            setImageResource(R.drawable.logo_spikes)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(84), dp(30)).apply { marginEnd = dp(8) }
+        }
+        topBar.addView(logoImg)
+
         val titleTv = TextView(ctx).apply {
-            text = "Spikes & Curls" + if (isDemo) " (Test)" else ""
+            text = if (isDemo) "Test Call" else "Live Call"
             setTextColor(Color.parseColor("#D4A853"))
-            textSize = 15f
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         topBar.addView(titleTv)
 
         if (onResizeHeight != null) {
-            val sizeBtn = makePill("Size: M", "#2A2C32", "#F7F5F0").apply {
+            val sizeBtn = makePill("Size: M", R.drawable.bg_pill_dark, "#F7F5F0").apply {
                 setOnClickListener {
                     sizeIndex = (sizeIndex + 1) % 3
                     text = "Size: ${sizeLabels[sizeIndex]}"
@@ -102,8 +113,8 @@ class BookingPopupController(
             topBar.addView(sizeBtn)
         }
 
-        val closeBtn = makePill("✕", "#2A2C32", "#F7F5F0").apply {
-            (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(8)
+        val closeBtn = makePill("✕", R.drawable.bg_pill_dark, "#F7F5F0").apply {
+            (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(6)
             setOnClickListener { destroy() }
         }
         topBar.addView(closeBtn)
@@ -130,12 +141,12 @@ class BookingPopupController(
             orientation = LinearLayout.HORIZONTAL
             weightSum = 2f
         }
-        val privateBtn = makePill("Private Call", "#2A2C32", "#B5B2AA").apply {
+        val privateBtn = makePill("Private Call", R.drawable.bg_pill_dark, "#B5B2AA").apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(8) }
             gravity = Gravity.CENTER
             setOnClickListener { destroy() }
         }
-        val customerBtn = makePill("Customer Booking", "#E0531F", "#FFFFFF").apply {
+        val customerBtn = makePill("Customer Booking", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
             gravity = Gravity.CENTER
             setOnClickListener {
@@ -177,17 +188,38 @@ class BookingPopupController(
             textSize = 14f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
-                bottomMargin = dp(10)
+                bottomMargin = dp(8)
             }
         }
         body.addView(nameInput)
+
+        // Multi-Booking Toggle (1 booking = auto-close, Multi = keep popup open for 2+ bookings)
+        val multiSwitch = SwitchCompat(ctx).apply {
+            text = "Multi-Booking (Keep open for 2+ slots from this number)"
+            setTextColor(Color.parseColor("#D4A853"))
+            textSize = 12f
+            isChecked = false
+            setOnCheckedChangeListener { _, isChecked ->
+                keepOpenForMulti = isChecked
+            }
+        }
+        body.addView(multiSwitch)
+
+        multiStatusTv = TextView(ctx).apply {
+            visibility = View.GONE
+            setTextColor(Color.parseColor("#86EFAC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        body.addView(multiStatusTv)
 
         // 7-Day Date Strip
         body.addView(sectionLabel("1. Select Date"))
         dateStrip = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         body.addView(HorizontalScrollView(ctx).apply { addView(dateStrip) })
 
-        // Service Department Filter + Search (Easy handling for 92 services)
+        // Service Department Filter + Search
         body.addView(sectionLabel("2. Select Service (Filter or Search)"))
         catStrip = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         body.addView(HorizontalScrollView(ctx).apply { addView(catStrip) })
@@ -253,17 +285,17 @@ class BookingPopupController(
             setPadding(0, 0, 0, dp(6))
         }
         val redBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnCancelBk = makePill("Cancel", "#DC2626", "#FFFFFF").apply {
+        val btnCancelBk = makePill("Cancel", R.drawable.bg_slot_booked, "#FCA5A5").apply {
             setOnClickListener { handleCancelBooked() }
         }
-        val btnReschedBk = makePill("Reschedule", "#D4A853", "#111214").apply {
+        val btnReschedBk = makePill("Reschedule", R.drawable.bg_pill_gold, "#111214").apply {
             (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(6)
             setOnClickListener {
                 rescheduleTargetBooking = activeBookedSlot
                 Toast.makeText(ctx, "Now tap any GREEN Free slot to move #${activeBookedSlot?.id}", Toast.LENGTH_LONG).show()
             }
         }
-        val btnEditSvc = makePill("Edit/Add Svc", "#3B82F6", "#FFFFFF").apply {
+        val btnEditSvc = makePill("Edit/Add Svc", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(6)
             setOnClickListener { handleEditServiceBooked() }
         }
@@ -274,15 +306,26 @@ class BookingPopupController(
         redActionBar.addView(redBtns)
         body.addView(redActionBar)
 
-        confirmBtn = makePill("Confirm Booking", "#E0531F", "#FFFFFF").apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+        val footerBtns = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(12)
             }
+        }
+        confirmBtn = makePill("Confirm Booking", R.drawable.bg_pill_primary, "#FFFFFF").apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             gravity = Gravity.CENTER
-            textSize = 15f
+            textSize = 14f
             setOnClickListener { handleConfirmBooking() }
         }
-        body.addView(confirmBtn)
+        val doneBtn = makePill("Done", R.drawable.bg_pill_dark, "#F7F5F0").apply {
+            layoutParams = LinearLayout.LayoutParams(dp(80), dp(48)).apply { marginStart = dp(8) }
+            gravity = Gravity.CENTER
+            setOnClickListener { destroy() }
+        }
+        footerBtns.addView(confirmBtn)
+        footerBtns.addView(doneBtn)
+        body.addView(footerBtns)
 
         step2Scroll.addView(body)
         rootLayout.addView(step2Scroll)
@@ -323,7 +366,7 @@ class BookingPopupController(
         dateStrip.removeAllViews()
         SlotEngine.next7Days(salonInfo?.closedDay).forEach { (iso, label) ->
             val active = iso == selectedDate
-            val pill = makePill(label, if (active) "#E0531F" else "#25272D", "#FFFFFF").apply {
+            val pill = makePill(label, if (active) R.drawable.bg_pill_primary else R.drawable.bg_pill_dark, "#FFFFFF").apply {
                 setOnClickListener {
                     selectedDate = iso
                     selectedSlot = null
@@ -341,7 +384,7 @@ class BookingPopupController(
         val cats = listOf("all" to "All", "mens" to "Men's", "womens" to "Women's", "skin" to "Skin", "makeup" to "Makeup", "bridal" to "Bridal")
         cats.forEach { (id, label) ->
             val active = id == selectedCategory
-            catStrip.addView(makePill(label, if (active) "#D4A853" else "#25272D", if (active) "#111214" else "#FFFFFF").apply {
+            catStrip.addView(makePill(label, if (active) R.drawable.bg_pill_gold else R.drawable.bg_pill_dark, if (active) "#111214" else "#FFFFFF").apply {
                 setOnClickListener {
                     selectedCategory = id
                     renderCategoryChips()
@@ -360,17 +403,17 @@ class BookingPopupController(
         }.take(25)
 
         if (list.isEmpty()) {
-            serviceListContainer.addView(makePill("No matching service", "#25272D", "#B5B2AA"))
+            serviceListContainer.addView(makePill("No matching service", R.drawable.bg_pill_dark, "#B5B2AA"))
             return
         }
         list.forEach { svc ->
             val active = svc.id == selectedService?.id
-            serviceListContainer.addView(makePill("${svc.name} (${svc.priceDisplay})", if (active) "#E0531F" else "#25272D", "#FFFFFF").apply {
+            serviceListContainer.addView(makePill("${svc.name} (${svc.priceDisplay})", if (active) R.drawable.bg_pill_primary else R.drawable.bg_pill_dark, "#FFFFFF").apply {
                 setOnClickListener {
                     selectedService = svc
                     selectedSlot = null
                     renderServicePills()
-                    renderSlots() // <1ms local recalculation!
+                    renderSlots()
                 }
             })
         }
@@ -384,12 +427,12 @@ class BookingPopupController(
         }
         available.forEach { st ->
             val active = st.id == selectedStylist?.id
-            stylistStrip.addView(makePill(st.name, if (active) "#D4A853" else "#25272D", if (active) "#111214" else "#FFFFFF").apply {
+            stylistStrip.addView(makePill(st.name, if (active) R.drawable.bg_pill_gold else R.drawable.bg_pill_dark, if (active) "#111214" else "#FFFFFF").apply {
                 setOnClickListener {
                     selectedStylist = st
                     selectedSlot = null
                     renderStylistChips()
-                    renderSlots() // <1ms local recalculation!
+                    renderSlots()
                 }
             })
         }
@@ -467,7 +510,17 @@ class BookingPopupController(
             )
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             if (ok) {
-                destroy()
+                if (keepOpenForMulti) {
+                    multiBookingCount++
+                    multiStatusTv.visibility = View.VISIBLE
+                    multiStatusTv.text = "✓ $msg saved! Pick next slot/stylist or tap Done."
+                    selectedSlot = null
+                    confirmBtn.isEnabled = true
+                    confirmBtn.text = "Confirm Next Booking"
+                    loadBookingsAndRenderSlots()
+                } else {
+                    destroy()
+                }
             } else {
                 confirmBtn.isEnabled = true
                 confirmBtn.text = "Confirm Booking"
@@ -517,10 +570,10 @@ class BookingPopupController(
         setPadding(0, dp(10), 0, dp(4))
     }
 
-    private fun makePill(label: String, bgHex: String, fgHex: String): TextView = TextView(ctx).apply {
+    private fun makePill(label: String, bgResId: Int, fgHex: String): TextView = TextView(ctx).apply {
         text = label
         setTextColor(Color.parseColor(fgHex))
-        setBackgroundColor(Color.parseColor(bgHex))
+        setBackgroundResource(bgResId)
         textSize = 12f
         setTypeface(null, Typeface.BOLD)
         setPadding(dp(12), dp(8), dp(12), dp(8))

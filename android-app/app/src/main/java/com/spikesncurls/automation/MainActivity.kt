@@ -13,15 +13,16 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +34,8 @@ import kotlinx.coroutines.launch
 class MainActivity : AppCompatActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var activeTab = 0 // 0=Bookings, 1=Staff, 2=Settings
+    private var activeTab = 0 // 0=Bookings, 1=Staff, 2=Settings (⚙)
+    private var bookingDayFilter = "all" // all | today | tomorrow
 
     private lateinit var tabBookingsBtn: TextView
     private lateinit var tabStaffBtn: TextView
@@ -58,40 +60,49 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#111214"))
         }
 
-        // Top App Header
+        // Top App Header with Spikes & Curls Official Logo
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#1B1C20"))
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        val title = TextView(this).apply {
-            text = "Spikes & Curls Automation"
-            setTextColor(Color.parseColor("#D4A853"))
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.logo_spikes)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(116), dp(38))
+        }
+        val spacer = ViewGroup.LayoutParams(0, 1)
+        val midLabel = TextView(this).apply {
+            text = "Owner Hub"
+            setTextColor(Color.parseColor("#B5B2AA"))
+            textSize = 12f
+            setPadding(dp(10), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val testCallBtn = makePill("Test Call", "#E0531F", "#FFFFFF").apply {
+        val testCallBtn = makePill("Test Call", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             setOnClickListener {
                 val phone = SalonConfig.getTestPhone(this@MainActivity)
                 CallReceiver().launchBookingPopup(this@MainActivity, phone, isDemo = true)
             }
         }
-        header.addView(title)
+        header.addView(logo)
+        header.addView(midLabel)
         header.addView(testCallBtn)
         root.addView(header)
 
-        // 3-Tab Bar: Bookings | Staff | Settings
+        // 3-Tab Bar: Bookings | Staff | ⚙ (Settings icon without text)
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            weightSum = 3f
             setBackgroundColor(Color.parseColor("#16171B"))
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        tabBookingsBtn = makeTabButton("Bookings", 0)
-        tabStaffBtn = makeTabButton("Staff", 1)
-        tabSettingsBtn = makeTabButton("Permissions", 2)
+        tabBookingsBtn = makeTabButton("Bookings", 0, 1f)
+        tabStaffBtn = makeTabButton("Staff", 1, 1f)
+        tabSettingsBtn = makeTabButton("⚙", 2, 0.45f).apply {
+            textSize = 17f
+            contentDescription = "Settings"
+        }
         tabBar.addView(tabBookingsBtn)
         tabBar.addView(tabStaffBtn)
         tabBar.addView(tabSettingsBtn)
@@ -110,13 +121,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    private fun makeTabButton(label: String, idx: Int): TextView = TextView(this).apply {
+    private fun makeTabButton(label: String, idx: Int, weight: Float): TextView = TextView(this).apply {
         text = label
         gravity = Gravity.CENTER
         textSize = 13f
         setTypeface(null, Typeface.BOLD)
         setPadding(dp(8), dp(10), dp(8), dp(10))
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+        layoutParams = LinearLayout.LayoutParams(0, dp(42), weight).apply {
             marginEnd = if (idx < 2) dp(6) else 0
         }
         setOnClickListener {
@@ -129,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         val tabs = listOf(tabBookingsBtn, tabStaffBtn, tabSettingsBtn)
         tabs.forEachIndexed { idx, tv ->
             val sel = idx == activeTab
-            tv.setBackgroundColor(Color.parseColor(if (sel) "#E0531F" else "#25272D"))
+            tv.setBackgroundResource(if (sel) R.drawable.bg_pill_primary else R.drawable.bg_pill_dark)
             tv.setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#B5B2AA"))
         }
     }
@@ -145,27 +156,104 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 1: 7-DAY BOOKINGS MANAGER
+    // TAB 1: UPGRADED BOOKING DASHBOARD (Today/Tomorrow, Stylist Load, Auto-Clean)
     // ------------------------------------------------------------------------
     private fun renderBookingsTab() {
         if (!SalonConfig.isConfigured(this)) {
-            contentContainer.addView(infoCard("Connect Supabase First", "Go to the Permissions tab and paste your SUPABASE_URL & SUPABASE_ANON_KEY to sync live bookings."))
+            contentContainer.addView(infoCard("Connect Supabase First", "Tap the ⚙ icon tab and enter your SUPABASE_URL & SUPABASE_ANON_KEY."))
             return
         }
 
-        val refreshBtn = makePill("Refresh Live Schedule", "#25272D", "#D4A853").apply {
-            gravity = Gravity.CENTER
-            setOnClickListener { renderBookingsTab() }
-        }
-        contentContainer.addView(refreshBtn)
+        val today = SlotEngine.todayIso()
+        val tomorrow = SlotEngine.tomorrowIso()
 
         scope.launch {
-            val list = SupabaseApi.fetch7DayBookings(this@MainActivity)
-            if (list.isEmpty()) {
-                contentContainer.addView(infoCard("No Upcoming Bookings", "Bookings from the Website, Call Popup, or AI Agent will appear here instantly."))
+            val allUpcoming = SupabaseApi.fetch7DayBookings(this@MainActivity).filter { it.status == "Confirmed" }
+            val stylists = SupabaseApi.fetchStylists(this@MainActivity)
+
+            val todayCount = allUpcoming.count { it.bookingDate == today }
+            val tomorrowCount = allUpcoming.count { it.bookingDate == tomorrow }
+
+            // Top KPI Row: Total Active | Today | Tomorrow
+            val kpiRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                weightSum = 3f
+            }
+            kpiRow.addView(kpiBox("Active", allUpcoming.size.toString(), "#E0531F", 1f))
+            kpiRow.addView(kpiBox("Today", todayCount.toString(), "#16A34A", 1f))
+            kpiRow.addView(kpiBox("Tomorrow", tomorrowCount.toString(), "#D4A853", 0f))
+            contentContainer.addView(kpiRow)
+
+            // Stylist-wise Today & Tomorrow Count Strip
+            val stylistLoadLabel = TextView(this@MainActivity).apply {
+                text = "Stylist Load (Today / Tomorrow)"
+                setTextColor(Color.parseColor("#B5B2AA"))
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(12), 0, dp(6))
+            }
+            contentContainer.addView(stylistLoadLabel)
+
+            val stStrip = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            stylists.forEach { st ->
+                val tCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == today }
+                val tmCnt = allUpcoming.count { it.stylistId == st.id && it.bookingDate == tomorrow }
+                val card = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_card_dark)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(8)
+                    }
+                    addView(TextView(this@MainActivity).apply {
+                        text = st.name
+                        setTextColor(Color.WHITE)
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = "Today: $tCnt • Tmrw: $tmCnt"
+                        setTextColor(Color.parseColor("#D4A853"))
+                        textSize = 11f
+                    })
+                }
+                stStrip.addView(card)
+            }
+            contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(stStrip) })
+
+            // Day-wise Filter Chips + Refresh
+            val filterRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(12), 0, dp(4))
+            }
+            listOf("all" to "All Active", "today" to "Today", "tomorrow" to "Tomorrow").forEach { (id, lbl) ->
+                val sel = bookingDayFilter == id
+                filterRow.addView(makePill(lbl, if (sel) R.drawable.bg_pill_gold else R.drawable.bg_pill_dark, if (sel) "#111214" else "#FFFFFF").apply {
+                    setOnClickListener {
+                        bookingDayFilter = id
+                        renderActiveTab()
+                    }
+                })
+            }
+            filterRow.addView(makePill("↻", R.drawable.bg_pill_dark, "#D4A853").apply {
+                setOnClickListener { renderActiveTab() }
+            })
+            contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(filterRow) })
+
+            val filtered = allUpcoming.filter {
+                when (bookingDayFilter) {
+                    "today" -> it.bookingDate == today
+                    "tomorrow" -> it.bookingDate == tomorrow
+                    else -> true
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                contentContainer.addView(infoCard("No Active Bookings", "Completed orders are auto-removed. New bookings from Website or Call Popup will appear here live."))
                 return@launch
             }
-            list.forEach { bk ->
+
+            filtered.forEach { bk ->
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundResource(R.drawable.bg_card_dark)
@@ -188,14 +276,34 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, dp(3), 0, dp(2))
                 })
                 card.addView(TextView(this@MainActivity).apply {
-                    text = "${bk.servicesText} • Stylist: ${bk.stylistName} • [${bk.source}]"
+                    text = "${bk.servicesText} • Stylist: ${bk.stylistName}"
                     setTextColor(Color.parseColor("#B5B2AA"))
                     textSize = 12f
-                    setPadding(0, 0, 0, dp(8))
+                    setPadding(0, 0, 0, dp(10))
                 })
 
                 val actions = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-                actions.addView(makePill("Cancel", "#DC2626", "#FFFFFF").apply {
+                actions.addView(makePill("Done ✓", R.drawable.bg_slot_selected, "#FFFFFF").apply {
+                    setOnClickListener {
+                        scope.launch {
+                            val autoClean = SalonConfig.isAutoCleanEnabled(this@MainActivity)
+                            if (SupabaseApi.completeAndCleanupBooking(this@MainActivity, bk.id, autoClean)) {
+                                Toast.makeText(this@MainActivity, "Completed & cleared #${bk.id}", Toast.LENGTH_SHORT).show()
+                                renderActiveTab()
+                            }
+                        }
+                    }
+                })
+                actions.addView(makePill("Resched +30m", R.drawable.bg_pill_gold, "#111214").apply {
+                    setOnClickListener {
+                        scope.launch {
+                            val (ok, msg) = SupabaseApi.rescheduleBookingSafe(this@MainActivity, bk.id, bk.bookingDate, bk.startMin + 30, bk.stylistId)
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            if (ok) renderActiveTab()
+                        }
+                    }
+                })
+                actions.addView(makePill("Cancel", R.drawable.bg_slot_booked, "#FCA5A5").apply {
                     setOnClickListener {
                         scope.launch {
                             if (SupabaseApi.cancelBooking(this@MainActivity, bk.id)) {
@@ -205,26 +313,40 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 })
-                actions.addView(makePill("Reschedule (+30m)", "#D4A853", "#111214").apply {
-                    setOnClickListener {
-                        scope.launch {
-                            val (ok, msg) = SupabaseApi.rescheduleBookingSafe(this@MainActivity, bk.id, bk.bookingDate, bk.startMin + 30, bk.stylistId)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                            if (ok) renderActiveTab()
-                        }
-                    }
-                })
                 card.addView(actions)
                 contentContainer.addView(card)
             }
         }
     }
 
+    private fun kpiBox(label: String, value: String, colorHex: String, marginEndDp: Float): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_card_dark)
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (marginEndDp > 0f) marginEnd = dp(8)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = value
+                setTextColor(Color.parseColor(colorHex))
+                textSize = 22f
+                setTypeface(null, Typeface.BOLD)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                setTextColor(Color.parseColor("#B5B2AA"))
+                textSize = 11f
+            })
+        }
+    }
+
     // ------------------------------------------------------------------------
-    // TAB 2: SPECIAL STAFF MANAGEMENT DASHBOARD
+    // TAB 2: UPGRADED STAFF MANAGEMENT (12h AM/PM, Delete, Reassign Bookings)
     // ------------------------------------------------------------------------
     private fun renderStaffTab() {
-        val addBtn = makePill("+ Add New Stylist / Staff", "#E0531F", "#FFFFFF").apply {
+        val addBtn = makePill("+ Add New Stylist / Staff", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
             setOnClickListener { showAddStaffDialog() }
@@ -232,7 +354,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(addBtn)
 
         if (!SalonConfig.isConfigured(this)) {
-            contentContainer.addView(infoCard("Supabase Not Connected", "Connect Supabase in the Permissions tab to manage live staff shifts, lunch breaks, and 1-day leave."))
+            contentContainer.addView(infoCard("Supabase Not Connected", "Connect Supabase in the ⚙ tab to manage staff."))
             return
         }
 
@@ -244,44 +366,77 @@ class MainActivity : AppCompatActivity() {
             staff.forEach { st ->
                 val isOnLeaveToday = st.leaveDate == today
                 val bookedTodayCount = todayBookings.count { it.stylistId == st.id && it.status == "Confirmed" }
+                val shift12 = "${SlotEngine.hhmmTo12h(st.shiftStart)} – ${SlotEngine.hhmmTo12h(st.shiftEnd)}"
+                val lunch12 = "${SlotEngine.hhmmTo12h(st.lunchStart)} – ${SlotEngine.hhmmTo12h(st.lunchEnd)}"
 
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundResource(R.drawable.bg_card_dark)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = dp(10)
                     }
                 }
 
-                card.addView(TextView(this@MainActivity).apply {
-                    text = "${st.name} • ${st.role}"
-                    setTextColor(Color.WHITE)
+                // Header with avatar initial + name + active badge
+                val topRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val avatar = TextView(this@MainActivity).apply {
+                    text = st.name.take(1).uppercase()
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#111214"))
+                    setBackgroundResource(R.drawable.bg_pill_gold)
                     textSize = 15f
                     setTypeface(null, Typeface.BOLD)
-                })
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+                }
+                val nameCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(this@MainActivity).apply {
+                        text = st.name
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                    addView(TextView(this@MainActivity).apply {
+                        text = st.role
+                        setTextColor(Color.parseColor("#D4A853"))
+                        textSize = 11f
+                    })
+                }
+                val deleteBtn = makePill("Delete", R.drawable.bg_slot_booked, "#FCA5A5").apply {
+                    setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Delete ${st.name} Permanently?")
+                            .setMessage("This will permanently remove ${st.name} from the salon staff list.")
+                            .setPositiveButton("Delete") { _, _ ->
+                                scope.launch {
+                                    SupabaseApi.deleteStylist(this@MainActivity, st.id)
+                                    renderActiveTab()
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+                topRow.addView(avatar); topRow.addView(nameCol); topRow.addView(deleteBtn)
+                card.addView(topRow)
+
                 card.addView(TextView(this@MainActivity).apply {
-                    text = "Shift: ${st.shiftStart}–${st.shiftEnd} • Lunch: ${st.lunchStart}–${st.lunchEnd}\nStatus: ${if (!st.active) "Inactive" else if (isOnLeaveToday) "ON LEAVE TODAY ($today)" else "Active • $bookedTodayCount bookings today"}"
+                    text = "Shift: $shift12\nLunch: $lunch12\nStatus: ${if (!st.active) "Disabled" else if (isOnLeaveToday) "ON LEAVE TODAY ($today)" else "Active • $bookedTodayCount booking(s) today"}"
                     setTextColor(Color.parseColor(if (isOnLeaveToday) "#FCA5A5" else "#B5B2AA"))
                     textSize = 12f
-                    setPadding(0, dp(4), 0, dp(10))
+                    setPadding(0, dp(8), 0, dp(10))
                 })
 
-                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-                row.addView(makePill(if (isOnLeaveToday) "Return Today" else "Mark Leave Today", if (isOnLeaveToday) "#16A34A" else "#DC2626", "#FFFFFF").apply {
+                val btnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                btnRow.addView(makePill(if (isOnLeaveToday) "Return Today" else "Leave Today", if (isOnLeaveToday) R.drawable.bg_slot_selected else R.drawable.bg_slot_booked, "#FFFFFF").apply {
                     setOnClickListener {
                         if (!isOnLeaveToday && bookedTodayCount > 0) {
-                            AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Bookings Conflict Warning")
-                                .setMessage("${st.name} already has $bookedTodayCount confirmed booking(s) today. Reassign them in Bookings tab or still mark leave?")
-                                .setPositiveButton("Mark Leave Anyway") { _, _ ->
-                                    scope.launch {
-                                        SupabaseApi.setStylistLeaveToday(this@MainActivity, st.id, today)
-                                        renderActiveTab()
-                                    }
-                                }
-                                .setNegativeButton("Cancel", null)
-                                .show()
+                            showReassignBookingsDialog(st, staff.filter { it.id != st.id && it.active && it.leaveDate != today }, today, markLeaveAfter = true)
                         } else {
                             scope.launch {
                                 SupabaseApi.setStylistLeaveToday(this@MainActivity, st.id, if (isOnLeaveToday) null else today)
@@ -290,10 +445,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 })
-                row.addView(makePill("Edit Shift/Lunch", "#D4A853", "#111214").apply {
-                    setOnClickListener { showEditShiftDialog(st) }
+                btnRow.addView(makePill("Edit Shift (12h)", R.drawable.bg_pill_gold, "#111214").apply {
+                    setOnClickListener {
+                        showEditShiftDialog(st, staff.filter { it.id != st.id && it.active }, bookedTodayCount, today)
+                    }
                 })
-                row.addView(makePill(if (st.active) "Disable" else "Enable", "#25272D", "#FFFFFF").apply {
+                btnRow.addView(makePill(if (st.active) "Disable" else "Enable", R.drawable.bg_pill_dark, "#FFFFFF").apply {
                     setOnClickListener {
                         scope.launch {
                             SupabaseApi.toggleStylistActive(this@MainActivity, st.id, !st.active)
@@ -301,10 +458,38 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 })
-                card.addView(row)
+                card.addView(btnRow)
                 contentContainer.addView(card)
             }
         }
+    }
+
+    private fun showReassignBookingsDialog(
+        fromStylist: StylistItem,
+        otherStylists: List<StylistItem>,
+        dateIso: String,
+        markLeaveAfter: Boolean
+    ) {
+        if (otherStylists.isEmpty()) {
+            Toast.makeText(this, "No other active stylist available to reassign.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val names = otherStylists.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Move ${fromStylist.name}'s Bookings To:")
+            .setItems(names) { _, which ->
+                val target = otherStylists[which]
+                scope.launch {
+                    val (ok, msg) = SupabaseApi.reassignStylistBookings(this@MainActivity, fromStylist.id, target.id, dateIso)
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    if (markLeaveAfter && ok) {
+                        SupabaseApi.setStylistLeaveToday(this@MainActivity, fromStylist.id, dateIso)
+                    }
+                    renderActiveTab()
+                }
+            }
+            .setNegativeButton("Skip / Cancel", null)
+            .show()
     }
 
     private fun showAddStaffDialog() {
@@ -333,28 +518,34 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showEditShiftDialog(st: StylistItem) {
+    private fun showEditShiftDialog(st: StylistItem, otherStylists: List<StylistItem>, bookedTodayCount: Int, todayIso: String) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(10), dp(18), dp(4))
         }
-        val sStart = EditText(this).apply { hint = "Shift Start (10:00)"; setText(st.shiftStart) }
-        val sEnd = EditText(this).apply { hint = "Shift End (21:00)"; setText(st.shiftEnd) }
-        val lStart = EditText(this).apply { hint = "Lunch Start (13:30)"; setText(st.lunchStart) }
-        val lEnd = EditText(this).apply { hint = "Lunch End (14:15)"; setText(st.lunchEnd) }
+        val sStart = EditText(this).apply { hint = "Shift Start (10:00 AM)"; setText(SlotEngine.hhmmTo12h(st.shiftStart)) }
+        val sEnd = EditText(this).apply { hint = "Shift End (09:00 PM)"; setText(SlotEngine.hhmmTo12h(st.shiftEnd)) }
+        val lStart = EditText(this).apply { hint = "Lunch Start (01:30 PM)"; setText(SlotEngine.hhmmTo12h(st.lunchStart)) }
+        val lEnd = EditText(this).apply { hint = "Lunch End (02:15 PM)"; setText(SlotEngine.hhmmTo12h(st.lunchEnd)) }
         box.addView(sStart); box.addView(sEnd); box.addView(lStart); box.addView(lEnd)
 
         AlertDialog.Builder(this)
-            .setTitle("Edit ${st.name} Shift & Lunch")
+            .setTitle("Edit ${st.name} (12-Hour Format)")
             .setView(box)
             .setPositiveButton("Update") { _, _ ->
                 scope.launch {
                     SupabaseApi.updateStylistShiftLunch(
                         this@MainActivity, st.id,
-                        sStart.text.toString(), sEnd.text.toString(),
-                        lStart.text.toString(), lEnd.text.toString()
+                        SlotEngine.parse12hTo24h(sStart.text.toString()),
+                        SlotEngine.parse12hTo24h(sEnd.text.toString()),
+                        SlotEngine.parse12hTo24h(lStart.text.toString()),
+                        SlotEngine.parse12hTo24h(lEnd.text.toString())
                     )
-                    renderActiveTab()
+                    if (bookedTodayCount > 0 && otherStylists.isNotEmpty()) {
+                        showReassignBookingsDialog(st, otherStylists, todayIso, markLeaveAfter = false)
+                    } else {
+                        renderActiveTab()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -362,32 +553,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 3: PERMISSIONS & SALON SETTINGS
+    // TAB 3: ⚙ SETTINGS & ON/OFF PERMISSION SWITCHES
     // ------------------------------------------------------------------------
     private fun renderSettingsTab() {
-        contentContainer.addView(infoCard("Required Salon Permissions", "Grant all permissions below so call popups work even when the screen is locked or after phone restart."))
+        contentContainer.addView(infoCard("App Permissions & Automation Controls", "Toggle each permission and automation setting below. Green ON = active and ready."))
 
         val hasOverlay = Settings.canDrawOverlays(this)
-        val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-        val hasCallLog = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+        val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+        val hasNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isUnrestricted = pm.isIgnoringBatteryOptimizations(packageName)
 
-        contentContainer.addView(permissionRow("1. Draw Over Other Apps (Call Popup)", hasOverlay) {
+        contentContainer.addView(switchRow("Call Popup Overlay", hasOverlay) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-
-        contentContainer.addView(permissionRow("2. Phone State, Call Log & Notifications", hasPhone && hasCallLog) {
-            val perms = mutableListOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-            ActivityCompat.requestPermissions(this, perms.toTypedArray(), 501)
+        contentContainer.addView(switchRow("Phone & Call Log Access", hasPhone) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG), 501)
         })
-
-        contentContainer.addView(permissionRow("3. Battery: Unrestricted (OEM Fix)", isUnrestricted) {
+        contentContainer.addView(switchRow("Lock-Screen Notifications", hasNotif) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 502)
+            }
+        })
+        contentContainer.addView(switchRow("Battery: Unrestricted", isUnrestricted) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         })
 
-        // Supabase & Test Phone Config
+        // Supabase, Test Mode & Auto-Clean Switches
         val cfgCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
@@ -397,23 +591,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
         cfgCard.addView(TextView(this).apply {
-            text = "Supabase & Testing Settings"
+            text = "Salon Connection & Behavior"
             setTextColor(Color.parseColor("#D4A853"))
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, dp(8))
         })
 
-        val urlEt = makeInput("Supabase URL (https://xxx.supabase.co)", SalonConfig.getSupabaseUrl(this))
-        val keyEt = makeInput("Supabase Anon Key", SalonConfig.getSupabaseKey(this))
-        val testPhoneEt = makeInput("Test Phone (10 digits)", SalonConfig.getTestPhone(this))
-        val testModeCb = CheckBox(this).apply {
-            text = "Test Mode Enabled (Safe Testing)"
+        val autoCleanSw = SwitchCompat(this).apply {
+            text = "Auto-Delete Completed Bookings"
+            setTextColor(Color.WHITE)
+            isChecked = SalonConfig.isAutoCleanEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked -> SalonConfig.setAutoClean(this@MainActivity, checked) }
+        }
+        val testModeSw = SwitchCompat(this).apply {
+            text = "Test Mode (Safe Testing)"
             setTextColor(Color.WHITE)
             isChecked = SalonConfig.isTestMode(this@MainActivity)
         }
+        cfgCard.addView(autoCleanSw)
+        cfgCard.addView(testModeSw)
 
-        val saveBtn = makePill("Save Settings", "#E0531F", "#FFFFFF").apply {
+        val urlEt = makeInput("Supabase URL", SalonConfig.getSupabaseUrl(this))
+        val keyEt = makeInput("Supabase Anon Key", SalonConfig.getSupabaseKey(this))
+        val testPhoneEt = makeInput("Test Phone (10 digits)", SalonConfig.getTestPhone(this))
+
+        val saveBtn = makePill("Save Settings", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(10) }
             setOnClickListener {
@@ -422,22 +625,21 @@ class MainActivity : AppCompatActivity() {
                     urlEt.text.toString(),
                     keyEt.text.toString(),
                     testPhoneEt.text.toString(),
-                    testModeCb.isChecked
+                    testModeSw.isChecked
                 )
                 Toast.makeText(this@MainActivity, "Settings saved!", Toast.LENGTH_SHORT).show()
             }
         }
-
-        cfgCard.addView(urlEt); cfgCard.addView(keyEt); cfgCard.addView(testPhoneEt); cfgCard.addView(testModeCb); cfgCard.addView(saveBtn)
+        cfgCard.addView(urlEt); cfgCard.addView(keyEt); cfgCard.addView(testPhoneEt); cfgCard.addView(saveBtn)
         contentContainer.addView(cfgCard)
     }
 
-    private fun permissionRow(label: String, granted: Boolean, onClick: () -> Unit): LinearLayout {
+    private fun switchRow(label: String, granted: Boolean, onToggle: () -> Unit): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
             }
@@ -447,8 +649,12 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            addView(makePill(if (granted) "Granted ✓" else "Enable", if (granted) "#16A34A" else "#E0531F", "#FFFFFF").apply {
-                setOnClickListener { onClick() }
+            addView(SwitchCompat(this@MainActivity).apply {
+                isChecked = granted
+                setOnClickListener {
+                    isChecked = granted
+                    onToggle()
+                }
             })
         }
     }
@@ -462,7 +668,7 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(10), dp(10), dp(10), dp(10))
         textSize = 13f
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8)
+            topMargin = dp(8)
         }
     }
 
@@ -479,10 +685,10 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun makePill(label: String, bgHex: String, fgHex: String): TextView = TextView(this).apply {
+    private fun makePill(label: String, bgResId: Int, fgHex: String): TextView = TextView(this).apply {
         text = label
         setTextColor(Color.parseColor(fgHex))
-        setBackgroundColor(Color.parseColor(bgHex))
+        setBackgroundResource(bgResId)
         textSize = 12f
         setTypeface(null, Typeface.BOLD)
         setPadding(dp(12), dp(8), dp(12), dp(8))

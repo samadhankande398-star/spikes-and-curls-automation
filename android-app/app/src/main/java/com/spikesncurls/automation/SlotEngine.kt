@@ -28,6 +28,28 @@ object SlotEngine {
 
     fun todayIso(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
 
+    fun tomorrowIso(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_MONTH, 1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    fun hhmmTo12h(hhmm: String): String = minsTo12h(toMinutes(hhmm))
+
+    fun parse12hTo24h(input: String): String {
+        val clean = input.trim().uppercase(Locale.US)
+        val m = Regex("^(\\d{1,2}):(\\d{2})\\s*(AM|PM)$").find(clean)
+        if (m != null) {
+            var h = m.groupValues[1].toInt()
+            val mins = m.groupValues[2].toInt().coerceIn(0, 59)
+            val ap = m.groupValues[3]
+            if (ap == "PM" && h != 12) h += 12
+            if (ap == "AM" && h == 12) h = 0
+            return String.format(Locale.US, "%02d:%02d", h.coerceIn(0, 23), mins)
+        }
+        return if (Regex("^\\d{1,2}:\\d{2}$").matches(clean)) clean else "10:00"
+    }
+
     fun next7Days(closedDay: Int?): List<Pair<String, String>> {
         val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val dispFmt = SimpleDateFormat("EEE d", Locale.US)
