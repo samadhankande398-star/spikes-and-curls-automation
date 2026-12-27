@@ -134,7 +134,7 @@ class OverlayPopupService : Service() {
             setOnClickListener {
                 // Launch full native Booking Activity so it ALWAYS opens cleanly!
                 val actIntent = Intent(this@OverlayPopupService, LockScreenBookingActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     putExtra(CallReceiver.EXTRA_PHONE, phone)
                     putExtra(CallReceiver.EXTRA_IS_DEMO, isDemo)
                     putExtra("extra_skip_step1", true)
