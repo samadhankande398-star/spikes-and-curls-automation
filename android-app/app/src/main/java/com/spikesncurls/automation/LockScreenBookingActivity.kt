@@ -4,6 +4,8 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class LockScreenBookingActivity : AppCompatActivity() {
 
@@ -24,20 +26,24 @@ class LockScreenBookingActivity : AppCompatActivity() {
             )
         }
 
-        val phone = intent.getStringExtra(CallReceiver.EXTRA_PHONE) ?: SalonConfig.getTestPhone(this)
+        val phone = intent.getStringExtra(CallReceiver.EXTRA_PHONE).orEmpty()
         val isDemo = intent.getBooleanExtra(CallReceiver.EXTRA_IS_DEMO, false)
+        val skipStep1 = intent.getBooleanExtra("extra_skip_step1", false)
 
         controller = BookingPopupController(
             ctx = this,
             callerPhone = phone,
             isDemo = isDemo,
-            onDismiss = { finish() },
-            onResizeHeight = { fraction ->
-                val screenH = resources.displayMetrics.heightPixels
-                controller?.setScrollHeight((screenH * fraction).toInt())
-            }
+            skipStep1 = skipStep1,
+            onDismiss = { finish() }
         )
-        setContentView(controller!!.buildView())
+        val view = controller!!.buildView()
+        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left + 24, bars.top + 20, bars.right + 24, bars.bottom + 20)
+            insets
+        }
+        setContentView(view)
     }
 
     override fun onDestroy() {

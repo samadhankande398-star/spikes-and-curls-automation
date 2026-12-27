@@ -580,20 +580,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 3: ⚙ SETTINGS & ON/OFF PERMISSION SWITCHES
+    // TAB 3: ⚙ SETTINGS (Simple, Essential ON/OFF Controls Only)
     // ------------------------------------------------------------------------
     private fun renderSettingsTab() {
-        contentContainer.addView(infoCard("Permissions & Automation Controls", "Turn Call Popups ON/OFF anytime, or tap any permission switch to enable/disable it."))
+        contentContainer.addView(infoCard("App Controls & Permissions", "Simple ON/OFF switches for Call Popup and required phone permissions."))
 
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
-        val hasNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isUnrestricted = pm.isIgnoringBatteryOptimizations(packageName)
 
-        // Master In-App Switch: Enable/Disable Call Popup anytime with 1 tap!
+        // 1. Master In-App ON/OFF Switch
         val masterCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -603,7 +601,7 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dp(10)
             }
             addView(TextView(this@MainActivity).apply {
-                text = "Auto Call Popup (Master ON/OFF)"
+                text = "Auto Call Popup (ON / OFF)"
                 setTextColor(Color.parseColor("#D4A853"))
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
@@ -613,42 +611,32 @@ class MainActivity : AppCompatActivity() {
                 isChecked = SalonConfig.isPopupEnabled(this@MainActivity)
                 setOnCheckedChangeListener { _, checked ->
                     SalonConfig.setPopupEnabled(this@MainActivity, checked)
-                    Toast.makeText(this@MainActivity, if (checked) "Call Popup Enabled" else "Call Popup Disabled", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, if (checked) "Call Popup ON" else "Call Popup OFF", Toast.LENGTH_SHORT).show()
                 }
             })
         }
         contentContainer.addView(masterCard)
 
-        contentContainer.addView(switchRow("Call Popup Overlay", if (hasOverlay) "ON — Tap to turn OFF/ON" else "OFF — Tap to allow", hasOverlay) {
-            Toast.makeText(this, "Toggle 'Display over other apps' ON or OFF here", Toast.LENGTH_SHORT).show()
+        // 2. Essential Android Permissions Only
+        contentContainer.addView(switchRow("Overlay Popup", if (hasOverlay) "ON — Tap to change" else "OFF — Tap to allow", hasOverlay) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-        contentContainer.addView(switchRow("Phone & Call Log", if (hasPhone) "ON — Tap to manage in Settings" else "OFF — Tap to allow", hasPhone) {
+        contentContainer.addView(switchRow("Phone & Call Log", if (hasPhone) "ON — Tap to change" else "OFF — Tap to allow", hasPhone) {
             if (hasPhone) {
-                Toast.makeText(this, "Open Permissions to turn Phone/Call Log OFF", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             } else {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG), 501)
             }
         })
-        contentContainer.addView(switchRow("Lock-Screen Notifications", if (hasNotif) "ON — Tap to manage in Settings" else "OFF — Tap to allow", hasNotif) {
-            if (hasNotif) {
-                Toast.makeText(this, "Turn Notifications OFF/ON in App Info", Toast.LENGTH_LONG).show()
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 502)
-            }
-        })
-        contentContainer.addView(switchRow("Battery: Unrestricted", if (isUnrestricted) "ON — Tap to change in App Info" else "OFF — Tap to allow", isUnrestricted) {
+        contentContainer.addView(switchRow("Battery: Unrestricted", if (isUnrestricted) "ON — Tap to change" else "OFF — Tap to allow", isUnrestricted) {
             if (isUnrestricted) {
-                Toast.makeText(this, "Change Battery mode in App Info", Toast.LENGTH_LONG).show()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             } else {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }
         })
 
-        // Simple Test Phone & Save (Supabase keys already pre-configured!)
+        // 3. Test Phone Only
         val cfgCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
@@ -662,12 +650,9 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#D4A853"))
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(6))
         })
-
         val testPhoneEt = makeInput("Test Phone (10 digits)", SalonConfig.getTestPhone(this))
-
-        val saveBtn = makePill("Save Test Phone", R.drawable.bg_pill_primary, "#FFFFFF").apply {
+        val saveBtn = makePill("Save", R.drawable.bg_pill_primary, "#FFFFFF").apply {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(10) }
             setOnClickListener {

@@ -28,6 +28,7 @@ class BookingPopupController(
     private val ctx: Context,
     private val callerPhone: String,
     private val isDemo: Boolean,
+    private val skipStep1: Boolean = false,
     private val onDismiss: () -> Unit,
     private val onResizeHeight: ((Float) -> Unit)? = null,
     private val onDragTouch: ((View, MotionEvent) -> Boolean)? = null
@@ -120,9 +121,10 @@ class BookingPopupController(
         topBar.addView(closeBtn)
         rootLayout.addView(topBar)
 
-        // STEP 1: Private Call vs Customer Booking
+        // STEP 1: Private Call vs Customer Booking (skipped when launched from OverlayPopupService)
         step1Box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
+            visibility = if (skipStep1) View.GONE else View.VISIBLE
             setPadding(0, dp(6), 0, dp(4))
         }
         val callerHeading = TextView(ctx).apply {
@@ -168,11 +170,10 @@ class BookingPopupController(
         step1Box.addView(step1Btns)
         rootLayout.addView(step1Box)
 
-        // STEP 2: Full Booking Panel (Explicit non-zero height so it always expands cleanly)
-        val initialScrollH = (ctx.resources.displayMetrics.heightPixels * sizeFractions[sizeIndex]).toInt()
+        // STEP 2: Full Booking Panel
         step2Scroll = ScrollView(ctx).apply {
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, initialScrollH)
+            visibility = if (skipStep1) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
