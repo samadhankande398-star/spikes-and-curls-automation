@@ -39,4 +39,14 @@ class SlotEngineTest {
         // 01:30 PM (810) and 02:00 PM (840) must be hidden due to lunch (13:30-14:15)
         assertTrue(slots.none { it.startMin == 810 })
     }
+
+    @Test
+    fun test20MinStepAnd7Days() {
+        val salon = SalonInfo("s1", "Spikes", "10:00", "10:00", "21:00", null, 5, "7773877781", "9800000000", true)
+        val stylist = StylistItem("st-joy", "Joy", "Stylist", "", true, "10:00", "21:00", "13:30", "14:15", null)
+        val slots = SlotEngine.computeSlots(salon, stylist, emptyList(), 15)
+        // <=20m service uses 20-min step: 10:00 AM (600), 10:20 AM (620), 10:40 AM (640)
+        assertEquals(620, slots[1].startMin)
+        assertEquals(7, SlotEngine.next7Days(null).size)
+    }
 }

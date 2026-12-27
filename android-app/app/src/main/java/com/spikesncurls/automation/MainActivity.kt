@@ -580,10 +580,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 3: ⚙ SETTINGS (Simple, Essential ON/OFF Controls Only)
+    // TAB 3: ⚙ SETTINGS (Simple, Essential Permissions + Test Phone)
     // ------------------------------------------------------------------------
     private fun renderSettingsTab() {
-        contentContainer.addView(infoCard("App Controls & Permissions", "Simple ON/OFF switches for Call Popup and required phone permissions."))
+        contentContainer.addView(infoCard("App Permissions", "Enable or disable required phone permissions anytime."))
 
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
@@ -591,33 +591,7 @@ class MainActivity : AppCompatActivity() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isUnrestricted = pm.isIgnoringBatteryOptimizations(packageName)
 
-        // 1. Master In-App ON/OFF Switch
-        val masterCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.bg_card_dark)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
-            }
-            addView(TextView(this@MainActivity).apply {
-                text = "Auto Call Popup (ON / OFF)"
-                setTextColor(Color.parseColor("#D4A853"))
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            addView(SwitchCompat(this@MainActivity).apply {
-                isChecked = SalonConfig.isPopupEnabled(this@MainActivity)
-                setOnCheckedChangeListener { _, checked ->
-                    SalonConfig.setPopupEnabled(this@MainActivity, checked)
-                    Toast.makeText(this@MainActivity, if (checked) "Call Popup ON" else "Call Popup OFF", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
-        contentContainer.addView(masterCard)
-
-        // 2. Essential Android Permissions Only
+        // Essential Android Permissions Only
         contentContainer.addView(switchRow("Overlay Popup", if (hasOverlay) "ON — Tap to change" else "OFF — Tap to allow", hasOverlay) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
