@@ -17,7 +17,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.widget.SwitchCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -208,17 +207,26 @@ class BookingPopupController(
         }
         body.addView(nameInput)
 
-        // Multi-Booking Toggle (1 booking = auto-close, Multi = keep popup open for 2+ bookings)
-        val multiSwitch = SwitchCompat(ctx).apply {
-            text = "Multi-Booking (Keep open for 2+ slots from this number)"
-            setTextColor(Color.parseColor("#D4A853"))
-            textSize = 12f
-            isChecked = false
-            setOnCheckedChangeListener { _, isChecked ->
-                keepOpenForMulti = isChecked
+        // Multi-Booking Toggle (Native TextView pill — safe in Service context, zero AppCompat crash!)
+        val multiPill = makePill("Multi-Booking: OFF (1 Slot)", R.drawable.bg_pill_dark, "#B5B2AA").apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                keepOpenForMulti = !keepOpenForMulti
+                if (keepOpenForMulti) {
+                    text = "Multi-Booking: ON (Keep Open for 2+ Slots)"
+                    setBackgroundResource(R.drawable.bg_pill_gold)
+                    setTextColor(Color.parseColor("#111214"))
+                } else {
+                    text = "Multi-Booking: OFF (1 Slot)"
+                    setBackgroundResource(R.drawable.bg_pill_dark)
+                    setTextColor(Color.parseColor("#B5B2AA"))
+                }
             }
         }
-        body.addView(multiSwitch)
+        body.addView(multiPill)
 
         multiStatusTv = TextView(ctx).apply {
             visibility = View.GONE

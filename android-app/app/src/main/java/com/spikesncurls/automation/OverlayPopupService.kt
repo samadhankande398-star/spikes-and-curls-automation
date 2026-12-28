@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.os.Build
 import android.os.IBinder
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -15,14 +16,19 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * Displays Step 1 ("Private Call" vs "Customer Booking") over the live call screen.
  * Tapping "Customer Booking" swaps the WindowManager view cleanly to a 72%-tall
- * Step-2 overlay (with full ScrollView, keyboard, and Red/Green slots) — no
- * updateViewLayout resize bugs and no background Activity launch blocks!
+ * Step-2 overlay using ContextThemeWrapper so every widget renders reliably.
  */
 class OverlayPopupService : Service() {
+
+    companion object {
+        @Volatile
+        var isShowingBookingForm: Boolean = false
+    }
 
     private lateinit var wm: WindowManager
     private var overlayView: View? = null
@@ -31,10 +37,17 @@ class OverlayPopupService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        removeOverlay()
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val phone = intent?.getStringExtra(CallReceiver.EXTRA_PHONE).orEmpty()
         val isDemo = intent?.getBooleanExtra(CallReceiver.EXTRA_IS_DEMO, false) ?: false
+        // Production guard: do NOT let a late OFFHOOK broadcast wipe out an active Step-2 booking form!
+        if (isShowingBookingForm && !isDemo) {
+            return START_NOT_STICKY
+        }
+
+        removeOverlay()
+        isShowingBookingForm = false
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val themedCtx = ContextThemeWrapper(this, R.style.Theme_SpikesAndCurls)
+        val phone = intent?.getStringExtra(CallReceiver.EXTRA_PHONE).orEmpty()
 
         val params = WindowManager.LayoutParams(
             (resources.displayMetrics.widthPixels * 0.92).toInt(),
@@ -50,13 +63,13 @@ class OverlayPopupService : Service() {
             y = 140
         }
 
-        val root = LinearLayout(this).apply {
+        val root = LinearLayout(themedCtx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_card_dark)
             setPadding(dp(16), dp(14), dp(16), dp(16))
         }
 
-        val topBar = LinearLayout(this).apply {
+        val topBar = LinearLayout(themedCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
@@ -75,12 +88,12 @@ class OverlayPopupService : Service() {
             }
         }
 
-        val logo = ImageView(this).apply {
+        val logo = ImageView(themedCtx).apply {
             setImageResource(R.drawable.logo_spikes)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(dp(92), dp(32))
         }
-        val tag = TextView(this).apply {
+        val tag = TextView(themedCtx).apply {
             text = if (isDemo) "Test Call" else "Incoming Call"
             setTextColor(Color.parseColor("#D4A853"))
             textSize = 12f
@@ -88,7 +101,7 @@ class OverlayPopupService : Service() {
             setPadding(dp(10), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val closeBtn = TextView(this).apply {
+        val closeBtn = TextView(themedCtx).apply {
             text = "✕"
             setTextColor(Color.WHITE)
             setBackgroundResource(R.drawable.bg_pill_dark)
@@ -100,7 +113,7 @@ class OverlayPopupService : Service() {
         topBar.addView(logo); topBar.addView(tag); topBar.addView(closeBtn)
         root.addView(topBar)
 
-        val callerTv = TextView(this).apply {
+        val callerTv = TextView(themedCtx).apply {
             text = if (phone.isNotBlank()) "Caller: $phone" else "Incoming Salon Call"
             setTextColor(Color.WHITE)
             textSize = 16f
@@ -109,12 +122,12 @@ class OverlayPopupService : Service() {
         }
         root.addView(callerTv)
 
-        val btnRow = LinearLayout(this).apply {
+        val btnRow = LinearLayout(themedCtx).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 2f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val privateBtn = TextView(this).apply {
+        val privateBtn = TextView(themedCtx).apply {
             text = "Private Call"
             setTextColor(Color.parseColor("#B5B2AA"))
             setBackgroundResource(R.drawable.bg_pill_dark)
@@ -124,7 +137,7 @@ class OverlayPopupService : Service() {
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(8) }
             setOnClickListener { stopSelf() }
         }
-        val bookingBtn = TextView(this).apply {
+        val bookingBtn = TextView(themedCtx).apply {
             text = "Customer Booking"
             setTextColor(Color.WHITE)
             setBackgroundResource(R.drawable.bg_pill_primary)
@@ -133,7 +146,7 @@ class OverlayPopupService : Service() {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
             setOnClickListener {
-                openStep2Overlay(phone, isDemo)
+                openStep2Overlay(themedCtx, phone, isDemo)
             }
         }
         btnRow.addView(privateBtn)
@@ -145,48 +158,58 @@ class OverlayPopupService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun openStep2Overlay(phone: String, isDemo: Boolean) {
-        removeOverlay()
-        val screenH = resources.displayMetrics.heightPixels
-        val step2Params = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.95).toInt(),
-            (screenH * 0.72).toInt(),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 70
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        }
-
-        var initialY = 0
-        var initialTouchY = 0f
-        val dragListener: (View, MotionEvent) -> Boolean = { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { initialY = step2Params.y; initialTouchY = event.rawY; true }
-                MotionEvent.ACTION_MOVE -> {
-                    step2Params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    overlayView?.let { try { wm.updateViewLayout(it, step2Params) } catch (_: Exception) {} }
-                    true
-                }
-                else -> false
+    private fun openStep2Overlay(themedCtx: ContextThemeWrapper, phone: String, isDemo: Boolean) {
+        try {
+            removeOverlay()
+            isShowingBookingForm = true
+            val screenH = resources.displayMetrics.heightPixels
+            val step2Params = WindowManager.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.95).toInt(),
+                (screenH * 0.72).toInt(),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else
+                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = 70
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
-        }
 
-        controller = BookingPopupController(
-            ctx = this,
-            callerPhone = phone,
-            isDemo = isDemo,
-            skipStep1 = true,
-            onDismiss = { stopSelf() },
-            onDragTouch = dragListener
-        )
-        overlayView = controller?.buildView()
-        wm.addView(overlayView, step2Params)
+            var initialY = 0
+            var initialTouchY = 0f
+            val dragListener: (View, MotionEvent) -> Boolean = { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> { initialY = step2Params.y; initialTouchY = event.rawY; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        step2Params.y = initialY + (event.rawY - initialTouchY).toInt()
+                        overlayView?.let { try { wm.updateViewLayout(it, step2Params) } catch (_: Exception) {} }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            controller = BookingPopupController(
+                ctx = themedCtx,
+                callerPhone = phone,
+                isDemo = isDemo,
+                skipStep1 = true,
+                onDismiss = {
+                    isShowingBookingForm = false
+                    stopSelf()
+                },
+                onDragTouch = dragListener
+            )
+            overlayView = controller?.buildView()
+            wm.addView(overlayView, step2Params)
+        } catch (e: Exception) {
+            isShowingBookingForm = false
+            Toast.makeText(this, "Booking popup error: ${e.message}", Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -199,6 +222,7 @@ class OverlayPopupService : Service() {
     }
 
     override fun onDestroy() {
+        isShowingBookingForm = false
         controller?.destroy()
         controller = null
         removeOverlay()
