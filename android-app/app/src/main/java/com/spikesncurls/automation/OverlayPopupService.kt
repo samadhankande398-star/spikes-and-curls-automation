@@ -201,6 +201,10 @@ class OverlayPopupService : Service() {
                     isShowingBookingForm = false
                     stopSelf()
                 },
+                onResizeHeight = { fraction ->
+                    step2Params.height = (screenH * fraction).toInt()
+                    overlayView?.let { try { wm.updateViewLayout(it, step2Params) } catch (_: Exception) {} }
+                },
                 onDragTouch = dragListener
             )
             overlayView = controller?.buildView()

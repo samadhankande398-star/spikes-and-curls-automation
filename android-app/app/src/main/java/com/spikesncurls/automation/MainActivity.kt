@@ -39,7 +39,7 @@ class MainActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tabJob: Job? = null
     private var activeTab = 0 // 0=Bookings, 1=Staff, 2=⚙
-    private var bookingDayFilter = "all" // all | today | tomorrow | week
+    private var bookingDayFilter = "all" // "all" or exact ISO date "yyyy-MM-dd"
     private var selectedStylistFilterId = "all"
 
     private lateinit var tabBookingsBtn: TextView
@@ -182,6 +182,8 @@ class MainActivity : AppCompatActivity() {
         val tomorrow = SlotEngine.tomorrowIso()
 
         tabJob = scope.launch {
+            // Auto-complete and remove any past/finished haircut bookings automatically
+            SupabaseApi.autoCompletePastBookings(this@MainActivity)
             val allUpcoming = SupabaseApi.fetch7DayBookings(this@MainActivity).filter { it.status == "Confirmed" }
             val stylists = SupabaseApi.fetchStylists(this@MainActivity)
             contentContainer.removeAllViews()
@@ -225,11 +227,17 @@ class MainActivity : AppCompatActivity() {
             }
             contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(stStrip) })
 
+            // Individual 7-Day Date Chips (All | Today | Tomorrow | Next 5 dates) sorted chronologically
             val filterRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(12), 0, dp(4))
             }
-            listOf("today" to "Today", "tomorrow" to "Tomorrow", "week" to "This Week (7 Days)", "all" to "All Upcoming").forEach { (id, lbl) ->
+            val dateChips = mutableListOf("all" to "All Upcoming")
+            SlotEngine.next7Days(null).forEachIndexed { idx, (iso, lbl) ->
+                val chipLbl = if (idx == 1) "Tomorrow" else lbl
+                dateChips.add(iso to chipLbl)
+            }
+            dateChips.forEach { (id, lbl) ->
                 val sel = bookingDayFilter == id
                 filterRow.addView(makePill(lbl, if (sel) R.drawable.bg_pill_gold else R.drawable.bg_pill_dark, if (sel) "#111214" else "#FFFFFF").apply {
                     setOnClickListener {
@@ -243,15 +251,9 @@ class MainActivity : AppCompatActivity() {
             })
             contentContainer.addView(HorizontalScrollView(this@MainActivity).apply { addView(filterRow) })
 
-            val weekEndIso = SlotEngine.next7Days(null).last().first
             val filtered = allUpcoming.filter { bk ->
                 val matchStylist = selectedStylistFilterId == "all" || bk.stylistId == selectedStylistFilterId
-                val matchDay = when (bookingDayFilter) {
-                    "today" -> bk.bookingDate == today
-                    "tomorrow" -> bk.bookingDate == tomorrow
-                    "week" -> bk.bookingDate in today..weekEndIso
-                    else -> true
-                }
+                val matchDay = bookingDayFilter == "all" || bk.bookingDate == bookingDayFilter
                 matchStylist && matchDay
             }
 
@@ -289,27 +291,14 @@ class MainActivity : AppCompatActivity() {
                     setPadding(0, 0, 0, dp(10))
                 })
 
-                // Equal-width 3-column action row so buttons NEVER clip on narrow screens
+                // Clean 2-button action row: Reschedule (any date/time) & Cancel (auto-completes past ones!)
                 val actions = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    weightSum = 3f
+                    weightSum = 2f
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
-                actions.addView(makeEqualBtn("Done ✓", R.drawable.bg_slot_selected, "#FFFFFF", 6) {
-                    scope.launch {
-                        val autoClean = SalonConfig.isAutoCleanEnabled(this@MainActivity)
-                        if (SupabaseApi.completeAndCleanupBooking(this@MainActivity, bk.id, autoClean)) {
-                            Toast.makeText(this@MainActivity, "Completed & cleared #${bk.id}", Toast.LENGTH_SHORT).show()
-                            renderActiveTab()
-                        }
-                    }
-                })
-                actions.addView(makeEqualBtn("+30m", R.drawable.bg_pill_gold, "#111214", 6) {
-                    scope.launch {
-                        val (ok, msg) = SupabaseApi.rescheduleBookingSafe(this@MainActivity, bk.id, bk.bookingDate, bk.startMin + 30, bk.stylistId)
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        if (ok) renderActiveTab()
-                    }
+                actions.addView(makeEqualBtn("Reschedule", R.drawable.bg_pill_gold, "#111214", 8) {
+                    showRescheduleDialog(bk, stylists)
                 })
                 actions.addView(makeEqualBtn("Cancel", R.drawable.bg_slot_booked, "#FCA5A5", 0) {
                     scope.launch {
@@ -323,6 +312,48 @@ class MainActivity : AppCompatActivity() {
                 contentContainer.addView(card)
             }
         }
+    }
+
+    private fun showRescheduleDialog(bk: BookingItem, stylists: List<StylistItem>) {
+        val days = SlotEngine.next7Days(null)
+        val dayLabels = days.map { "${it.second} (${it.first})" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Reschedule #${bk.id} — Pick New Date")
+            .setItems(dayLabels) { _, dayIdx ->
+                val targetDate = days[dayIdx].first
+                val stylistNames = stylists.map { it.name }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Pick Stylist for $targetDate")
+                    .setItems(stylistNames) { _, stIdx ->
+                        val targetStylist = stylists[stIdx]
+                        scope.launch {
+                            val dur = (bk.endMin - bk.startMin - 5).coerceAtLeast(20)
+                            val dateBookings = SupabaseApi.fetchBookingsForDate(this@MainActivity, targetDate)
+                            val freeSlots = SlotEngine.computeSlots(null, targetStylist, dateBookings, dur).filter { it.isFree }
+                            if (freeSlots.isEmpty()) {
+                                Toast.makeText(this@MainActivity, "No free slots on $targetDate for ${targetStylist.name}", Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            val slotLabels = freeSlots.map { it.time12 }.toTypedArray()
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Pick New Time ($targetDate)")
+                                .setItems(slotLabels) { _, slotIdx ->
+                                    val chosen = freeSlots[slotIdx]
+                                    scope.launch {
+                                        val (ok, msg) = SupabaseApi.rescheduleBookingSafe(
+                                            this@MainActivity, bk.id, targetDate, chosen.startMin, targetStylist.id
+                                        )
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                                        if (ok) renderActiveTab()
+                                    }
+                                }
+                                .show()
+                        }
+                    }
+                    .show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun stylistChipCard(title: String, sub: String, selected: Boolean, onClick: () -> Unit): LinearLayout {
@@ -580,20 +611,74 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ------------------------------------------------------------------------
-    // TAB 3: ⚙ SETTINGS (Simple, Essential Permissions + Test Phone)
+    // TAB 3: ⚙ SETTINGS (AI Call Assistant ON/OFF + Essential Permissions)
     // ------------------------------------------------------------------------
     private fun renderSettingsTab() {
-        contentContainer.addView(infoCard("App Permissions", "Enable or disable required phone permissions anytime."))
+        contentContainer.addView(infoCard("AI Assistant & Permissions", "Toggle AI Call Assistant ON/OFF and manage lock-screen & call permissions."))
+
+        // AI Call Assistant ON/OFF Switch (Synced live to Supabase salons.ai_assistant_enabled)
+        val aiSwitch = SwitchCompat(this).apply {
+            isChecked = false
+        }
+        val aiCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_card_dark)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+            val textCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                addView(TextView(this@MainActivity).apply {
+                    text = "AI Call Assistant (Bolna.ai)"
+                    setTextColor(Color.parseColor("#D4A853"))
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "ON = AI books calls • OFF = Manual owner popup"
+                    setTextColor(Color.parseColor("#B5B2AA"))
+                    textSize = 11f
+                })
+            }
+            addView(textCol)
+            addView(aiSwitch)
+        }
+        contentContainer.addView(aiCard)
+        scope.launch {
+            val currentAi = SupabaseApi.fetchAiAssistantEnabled(this@MainActivity)
+            aiSwitch.isChecked = currentAi
+            aiSwitch.setOnCheckedChangeListener { _, checked ->
+                scope.launch {
+                    val ok = SupabaseApi.setAiAssistantEnabled(this@MainActivity, checked)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (ok) (if (checked) "AI Call Assistant ON" else "AI Call Assistant OFF (Manual Mode)") else "Sync failed",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
 
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val isUnrestricted = pm.isIgnoringBatteryOptimizations(packageName)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val hasFullScreen = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
 
-        // Essential Android Permissions Only
         contentContainer.addView(switchRow("Overlay Popup", if (hasOverlay) "ON — Tap to change" else "OFF — Tap to allow", hasOverlay) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        })
+        contentContainer.addView(switchRow("Lock-Screen Fullscreen", if (hasFullScreen) "ON — Works on lock screen" else "OFF — Tap to allow", hasFullScreen) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+            } else {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
         })
         contentContainer.addView(switchRow("Phone & Call Log", if (hasPhone) "ON — Tap to change" else "OFF — Tap to allow", hasPhone) {
             if (hasPhone) {

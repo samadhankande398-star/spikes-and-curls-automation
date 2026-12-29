@@ -50,8 +50,8 @@ class BookingPopupController(
     private var multiBookingCount: Int = 0
     private var keepOpenForMulti: Boolean = false
 
-    private var sizeIndex = 1 // 0=S(42%), 1=M(58%), 2=L(76%)
-    private val sizeFractions = floatArrayOf(0.42f, 0.58f, 0.76f)
+    private var sizeIndex = 1 // 0=S(45%), 1=M(65%), 2=L(85%)
+    private val sizeFractions = floatArrayOf(0.45f, 0.65f, 0.85f)
     private val sizeLabels = arrayOf("S", "M", "L")
 
     private lateinit var rootLayout: LinearLayout

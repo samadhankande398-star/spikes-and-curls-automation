@@ -326,4 +326,23 @@ object SupabaseApi {
             false to res.optString("error", "Reassign failed")
         }
     }
+
+    suspend fun autoCompletePastBookings(ctx: Context): Int = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("p_salon_id", SalonConfig.SALON_ID).toString()
+        val (code, raw) = request(ctx, "POST", "/rest/v1/rpc/auto_complete_past_bookings", payload)
+        if (code in 200..299) raw.trim().toIntOrNull() ?: 0 else 0
+    }
+
+    suspend fun setAiAssistantEnabled(ctx: Context, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("ai_assistant_enabled", enabled).toString()
+        val (code, _) = request(ctx, "PATCH", "/rest/v1/salons?id=eq.${SalonConfig.SALON_ID}", body)
+        code in 200..299
+    }
+
+    suspend fun fetchAiAssistantEnabled(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        val (code, raw) = request(ctx, "GET", "/rest/v1/salons?id=eq.${SalonConfig.SALON_ID}&select=ai_assistant_enabled")
+        if (code !in 200..299) return@withContext false
+        val arr = JSONArray(raw)
+        if (arr.length() == 0) false else arr.getJSONObject(0).optBoolean("ai_assistant_enabled", false)
+    }
 }

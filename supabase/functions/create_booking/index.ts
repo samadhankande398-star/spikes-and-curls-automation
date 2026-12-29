@@ -15,8 +15,26 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
+    const salonId = body.salon_id || "spikes-n-curls-nashik";
+    const source = body.source || "voice_ai";
+
+    // Respect owner's AI Call Assistant ON/OFF toggle for voice_ai requests
+    if (source === "voice_ai") {
+      const { data: salonRow } = await supabase
+        .from("salons")
+        .select("ai_assistant_enabled")
+        .eq("id", salonId)
+        .single();
+      if (salonRow && salonRow.ai_assistant_enabled === false) {
+        return new Response(
+          JSON.stringify({ ok: false, ai_paused: true, error: "AI Call Assistant is currently turned OFF by the salon owner." }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
     const { data, error } = await supabase.rpc("create_booking_safe", {
-      p_salon_id: body.salon_id || "spikes-n-curls-nashik",
+      p_salon_id: salonId,
       p_booking_date: body.booking_date,
       p_start_min: Number(body.start_min),
       p_duration_min: Number(body.duration_minutes || 30),
@@ -24,7 +42,7 @@ Deno.serve(async (req) => {
       p_customer_phone: body.customer_phone,
       p_services_list: body.services_list || [],
       p_stylist_id: body.stylist_id,
-      p_source: body.source || "voice_ai",
+      p_source: source,
       p_notes: body.notes || null,
     });
 

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS public.salons (
   owner_phone TEXT NOT NULL,
   test_phone TEXT,
   test_mode BOOLEAN NOT NULL DEFAULT TRUE,
+  ai_assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   whatsapp_phone_number_id TEXT,
   whatsapp_template_name TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -382,6 +383,32 @@ BEGIN
     AND status IN ('Completed', 'Cancelled');
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
   RETURN v_deleted;
+END;
+$$;
+
+-- ============================================================================
+-- RPC 6: auto_complete_past_bookings (Auto-removes finished bookings by IST time)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.auto_complete_past_bookings(p_salon_id TEXT)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_now_ist TIMESTAMP := (NOW() AT TIME ZONE 'Asia/Kolkata');
+  v_today DATE := v_now_ist::DATE;
+  v_now_min INTEGER := (EXTRACT(HOUR FROM v_now_ist)::INTEGER * 60) + EXTRACT(MINUTE FROM v_now_ist)::INTEGER;
+  v_removed INTEGER := 0;
+BEGIN
+  DELETE FROM public.bookings
+  WHERE salon_id = p_salon_id
+    AND (
+      status IN ('Completed', 'Cancelled')
+      OR booking_date < v_today
+      OR (booking_date = v_today AND end_min <= v_now_min)
+    );
+  GET DIAGNOSTICS v_removed = ROW_COUNT;
+  RETURN v_removed;
 END;
 $$;
 
