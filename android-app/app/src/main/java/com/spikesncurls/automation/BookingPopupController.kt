@@ -28,6 +28,11 @@ class BookingPopupController(
     private val callerPhone: String,
     private val isDemo: Boolean,
     private val skipStep1: Boolean = false,
+    private val initialRescheduleId: Long = -1L,
+    private val initialCustomerName: String = "",
+    private val initialStylistId: String = "",
+    private val initialDate: String = "",
+    private val initialSource: String = "call_app",
     private val onDismiss: () -> Unit,
     private val onResizeHeight: ((Float) -> Unit)? = null,
     private val onDragTouch: ((View, MotionEvent) -> Boolean)? = null
@@ -39,14 +44,16 @@ class BookingPopupController(
     private var allStylists: List<StylistItem> = emptyList()
     private var bookingsForDate: List<BookingItem> = emptyList()
 
-    private var selectedDate: String = SlotEngine.todayIso()
+    private var selectedDate: String = initialDate.ifBlank { SlotEngine.todayIso() }
     private var selectedCategory: String = "all"
     private var serviceQuery: String = ""
     private var selectedService: ServiceItem? = null
     private var selectedStylist: StylistItem? = null
     private var selectedSlot: SlotItem? = null
     private var activeBookedSlot: BookingItem? = null
-    private var rescheduleTargetBooking: BookingItem? = null
+    private var rescheduleTargetBooking: BookingItem? = if (initialRescheduleId > 0L) {
+        BookingItem(initialRescheduleId, selectedDate, 0, 0, "", "", initialCustomerName, callerPhone, "", initialStylistId, "", initialSource, "Confirmed")
+    } else null
     private var multiBookingCount: Int = 0
     private var keepOpenForMulti: Boolean = false
 
@@ -94,7 +101,12 @@ class BookingPopupController(
         topBar.addView(logoImg)
 
         val titleTv = TextView(ctx).apply {
-            text = if (isDemo) "Test Call" else "Live Call"
+            text = when {
+                initialRescheduleId > 0L -> "Reschedule #$initialRescheduleId"
+                initialSource == "walk_in" -> "Walk-In Booking"
+                isDemo -> "Test Call"
+                else -> "Live Call"
+            }
             setTextColor(Color.parseColor("#D4A853"))
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -206,6 +218,9 @@ class BookingPopupController(
             }
         }
         body.addView(nameInput)
+        if (initialCustomerName.isNotBlank()) {
+            nameInput.setText(initialCustomerName)
+        }
 
         // Multi-Booking Toggle (Native TextView pill — safe in Service context, zero AppCompat crash!)
         val multiPill = makePill("Multi-Booking: OFF (1 Slot)", R.drawable.bg_pill_dark, "#B5B2AA").apply {
@@ -229,7 +244,8 @@ class BookingPopupController(
         body.addView(multiPill)
 
         multiStatusTv = TextView(ctx).apply {
-            visibility = View.GONE
+            visibility = if (initialRescheduleId > 0L) View.VISIBLE else View.GONE
+            text = if (initialRescheduleId > 0L) "RESCHEDULE #$initialRescheduleId: Tap any GREEN Free slot to move!" else ""
             setTextColor(Color.parseColor("#86EFAC"))
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -534,7 +550,7 @@ class BookingPopupController(
         confirmBtn.text = "Booking..."
         scope.launch {
             val (ok, msg) = SupabaseApi.createBookingSafe(
-                ctx, selectedDate, slot.startMin, svc.durationMinutes, cName, cPhone, svc, st.id
+                ctx, selectedDate, slot.startMin, svc.durationMinutes, cName, cPhone, svc, st.id, initialSource
             )
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             if (ok) {
@@ -561,9 +577,15 @@ class BookingPopupController(
         scope.launch {
             val (ok, msg) = SupabaseApi.rescheduleBookingSafe(ctx, bk.id, selectedDate, newSlot.startMin, selectedStylist?.id)
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-            rescheduleTargetBooking = null
-            redActionBar.visibility = View.GONE
-            if (ok) loadBookingsAndRenderSlots()
+            if (ok) {
+                if (initialRescheduleId > 0L) {
+                    destroy()
+                } else {
+                    rescheduleTargetBooking = null
+                    redActionBar.visibility = View.GONE
+                    loadBookingsAndRenderSlots()
+                }
+            }
         }
     }
 

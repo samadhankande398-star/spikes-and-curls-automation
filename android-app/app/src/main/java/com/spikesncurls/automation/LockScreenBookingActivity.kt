@@ -32,12 +32,22 @@ class LockScreenBookingActivity : AppCompatActivity() {
         val phone = intent.getStringExtra(CallReceiver.EXTRA_PHONE).orEmpty()
         val isDemo = intent.getBooleanExtra(CallReceiver.EXTRA_IS_DEMO, false)
         val skipStep1 = intent.getBooleanExtra("extra_skip_step1", false)
+        val reschedId = intent.getLongExtra("extra_reschedule_id", -1L)
+        val custName = intent.getStringExtra("extra_customer_name").orEmpty()
+        val stylistId = intent.getStringExtra("extra_stylist_id").orEmpty()
+        val initDate = intent.getStringExtra("extra_date").orEmpty()
+        val initSource = intent.getStringExtra("extra_source") ?: "call_app"
 
         controller = BookingPopupController(
             ctx = this,
             callerPhone = phone,
             isDemo = isDemo,
             skipStep1 = skipStep1,
+            initialRescheduleId = reschedId,
+            initialCustomerName = custName,
+            initialStylistId = stylistId,
+            initialDate = initDate,
+            initialSource = initSource,
             onDismiss = { finish() }
         )
         val view = controller!!.buildView()

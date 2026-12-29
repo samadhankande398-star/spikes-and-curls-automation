@@ -174,7 +174,8 @@ object SupabaseApi {
         customerName: String,
         customerPhone: String,
         service: ServiceItem,
-        stylistId: String
+        stylistId: String,
+        source: String = "call_app"
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val svcJson = JSONArray().put(JSONObject().put("id", service.id).put("name", service.name).put("duration", service.durationMinutes))
         val payload = JSONObject()
@@ -186,7 +187,7 @@ object SupabaseApi {
             .put("p_customer_phone", customerPhone)
             .put("p_services_list", svcJson)
             .put("p_stylist_id", stylistId)
-            .put("p_source", "call_app")
+            .put("p_source", source)
 
         val (code, raw) = request(ctx, "POST", "/rest/v1/rpc/create_booking_safe", payload.toString())
         if (code !in 200..299) return@withContext false to "Network/DB error ($code)"

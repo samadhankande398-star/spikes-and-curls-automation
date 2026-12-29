@@ -56,7 +56,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (activeTab == 2) renderActiveTab()
+        renderActiveTab()
     }
 
     private fun buildRootUi() {
@@ -200,6 +200,22 @@ class MainActivity : AppCompatActivity() {
             kpiRow.addView(kpiBox("Tomorrow", tomorrowCount.toString(), "#D4A853", 0f))
             contentContainer.addView(kpiRow)
 
+            // Walk-In / Offline "+ New Booking" Button (Opens full visual Booking Dashboard)
+            val newBookingBtn = makePill("+ New Booking (Walk-In / Offline)", R.drawable.bg_pill_primary, "#FFFFFF").apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    topMargin = dp(10)
+                }
+                setOnClickListener {
+                    val i = Intent(this@MainActivity, LockScreenBookingActivity::class.java).apply {
+                        putExtra("extra_skip_step1", true)
+                        putExtra("extra_source", "walk_in")
+                    }
+                    startActivity(i)
+                }
+            }
+            contentContainer.addView(newBookingBtn)
+
             val stylistLoadLabel = TextView(this@MainActivity).apply {
                 text = "Tap a Stylist to View Today / Tomorrow / Week Bookings"
                 setTextColor(Color.parseColor("#B5B2AA"))
@@ -315,45 +331,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRescheduleDialog(bk: BookingItem, stylists: List<StylistItem>) {
-        val days = SlotEngine.next7Days(null)
-        val dayLabels = days.map { "${it.second} (${it.first})" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Reschedule #${bk.id} — Pick New Date")
-            .setItems(dayLabels) { _, dayIdx ->
-                val targetDate = days[dayIdx].first
-                val stylistNames = stylists.map { it.name }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Pick Stylist for $targetDate")
-                    .setItems(stylistNames) { _, stIdx ->
-                        val targetStylist = stylists[stIdx]
-                        scope.launch {
-                            val dur = (bk.endMin - bk.startMin - 5).coerceAtLeast(20)
-                            val dateBookings = SupabaseApi.fetchBookingsForDate(this@MainActivity, targetDate)
-                            val freeSlots = SlotEngine.computeSlots(null, targetStylist, dateBookings, dur).filter { it.isFree }
-                            if (freeSlots.isEmpty()) {
-                                Toast.makeText(this@MainActivity, "No free slots on $targetDate for ${targetStylist.name}", Toast.LENGTH_LONG).show()
-                                return@launch
-                            }
-                            val slotLabels = freeSlots.map { it.time12 }.toTypedArray()
-                            AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Pick New Time ($targetDate)")
-                                .setItems(slotLabels) { _, slotIdx ->
-                                    val chosen = freeSlots[slotIdx]
-                                    scope.launch {
-                                        val (ok, msg) = SupabaseApi.rescheduleBookingSafe(
-                                            this@MainActivity, bk.id, targetDate, chosen.startMin, targetStylist.id
-                                        )
-                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                                        if (ok) renderActiveTab()
-                                    }
-                                }
-                                .show()
-                        }
-                    }
-                    .show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        // Open full visual Booking Dashboard in Reschedule Mode (7-day dates, stylists, Red/Green slots!)
+        val i = Intent(this, LockScreenBookingActivity::class.java).apply {
+            putExtra("extra_skip_step1", true)
+            putExtra("extra_reschedule_id", bk.id)
+            putExtra(CallReceiver.EXTRA_PHONE, bk.customerPhone)
+            putExtra("extra_customer_name", bk.customerName)
+            putExtra("extra_stylist_id", bk.stylistId)
+            putExtra("extra_date", bk.bookingDate)
+        }
+        startActivity(i)
     }
 
     private fun stylistChipCard(title: String, sub: String, selected: Boolean, onClick: () -> Unit): LinearLayout {
