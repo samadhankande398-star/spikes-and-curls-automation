@@ -184,7 +184,11 @@ class MainActivity : AppCompatActivity() {
         tabJob = scope.launch {
             // Auto-complete and remove any past/finished haircut bookings automatically
             SupabaseApi.autoCompletePastBookings(this@MainActivity)
-            val allUpcoming = SupabaseApi.fetch7DayBookings(this@MainActivity).filter { it.status == "Confirmed" }
+            val days7 = SlotEngine.next7Days(null)
+            val weekEndIso = days7.last().first
+            val allUpcoming = SupabaseApi.fetch7DayBookings(this@MainActivity)
+                .filter { it.status == "Confirmed" && it.bookingDate in today..weekEndIso }
+                .sortedWith(compareBy<BookingItem> { it.bookingDate }.thenBy { it.startMin })
             val stylists = SupabaseApi.fetchStylists(this@MainActivity)
             contentContainer.removeAllViews()
 
@@ -248,8 +252,8 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(12), 0, dp(4))
             }
-            val dateChips = mutableListOf("all" to "All Upcoming")
-            SlotEngine.next7Days(null).forEachIndexed { idx, (iso, lbl) ->
+            val dateChips = mutableListOf("all" to "All (7 Days)")
+            days7.forEachIndexed { idx, (iso, lbl) ->
                 val chipLbl = if (idx == 1) "Tomorrow" else lbl
                 dateChips.add(iso to chipLbl)
             }
@@ -278,7 +282,23 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
+            var lastDateHeader = ""
             filtered.forEach { bk ->
+                if (bk.bookingDate != lastDateHeader) {
+                    lastDateHeader = bk.bookingDate
+                    val dayTag = when (bk.bookingDate) {
+                        today -> "Today (${bk.bookingDate})"
+                        tomorrow -> "Tomorrow (${bk.bookingDate})"
+                        else -> bk.bookingDate
+                    }
+                    contentContainer.addView(TextView(this@MainActivity).apply {
+                        text = "📅 $dayTag"
+                        setTextColor(Color.parseColor("#D4A853"))
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(2), dp(12), 0, dp(2))
+                    })
+                }
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundResource(R.drawable.bg_card_dark)

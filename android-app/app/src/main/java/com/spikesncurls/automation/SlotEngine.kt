@@ -66,8 +66,15 @@ object SlotEngine {
         return list
     }
 
+    fun nowMinutesOfDay(): Int {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
     /**
      * <1ms local Red/Green slot calculation respecting:
+     * - Intersection of Salon Hours & Stylist Shift
+     * - Past slots hidden for Today
      * - Service duration + buffer
      * - 20-min step for <=20m services, 30-min step for >=30m
      * - Daily lunch break auto-block
@@ -77,22 +84,35 @@ object SlotEngine {
         salon: SalonInfo?,
         stylist: StylistItem?,
         bookingsForDate: List<BookingItem>,
-        serviceDurationMin: Int
+        serviceDurationMin: Int,
+        dateIso: String = "",
+        currentMinOfDay: Int = -1
     ): List<SlotItem> {
         val buffer = salon?.bufferMinutes ?: 5
-        val shiftStart = toMinutes(stylist?.shiftStart ?: salon?.openTimeWeekday ?: "10:00")
-        val shiftEnd = toMinutes(stylist?.shiftEnd ?: salon?.closeTime ?: "21:00")
+        val salonOpen = toMinutes(salon?.openTimeWeekday ?: "10:00")
+        val salonClose = toMinutes(salon?.closeTime ?: "21:00")
+        val stStart = toMinutes(stylist?.shiftStart ?: salon?.openTimeWeekday ?: "10:00")
+        val stEnd = toMinutes(stylist?.shiftEnd ?: salon?.closeTime ?: "21:00")
+        val effectiveStart = maxOf(salonOpen, stStart)
+        val effectiveEnd = minOf(salonClose, stEnd)
+
         val lunchStart = toMinutes(stylist?.lunchStart ?: "13:30")
         val lunchEnd = toMinutes(stylist?.lunchEnd ?: "14:15")
         val step = if (serviceDurationMin <= 20) 20 else 30
+        val isToday = dateIso.isNotBlank() && dateIso == todayIso()
+        val nowMin = if (isToday && currentMinOfDay >= 0) currentMinOfDay else if (isToday) nowMinutesOfDay() else -1
 
         val stBookings = bookingsForDate.filter {
             it.status == "Confirmed" && (stylist == null || it.stylistId == stylist.id)
         }
 
         val out = mutableListOf<SlotItem>()
-        var m = shiftStart
-        while (m + serviceDurationMin <= shiftEnd) {
+        var m = effectiveStart
+        while (m + serviceDurationMin <= effectiveEnd) {
+            if (isToday && m <= nowMin) {
+                m += step
+                continue
+            }
             val end = m + serviceDurationMin + buffer
             val hitsLunch = !(end <= lunchStart || m >= lunchEnd)
             if (!hitsLunch) {

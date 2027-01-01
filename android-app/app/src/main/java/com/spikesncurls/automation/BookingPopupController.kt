@@ -480,7 +480,7 @@ class BookingPopupController(
     private fun renderSlots() {
         slotGrid.removeAllViews()
         val dur = selectedService?.durationMinutes ?: 30
-        val slots = SlotEngine.computeSlots(salonInfo, selectedStylist, bookingsForDate, dur)
+        val slots = SlotEngine.computeSlots(salonInfo, selectedStylist, bookingsForDate, dur, selectedDate)
         val freeCount = slots.count { it.isFree }
         val bookedCount = slots.count { !it.isFree }
         summaryBadgesTv.text = "● $freeCount Free   ● $bookedCount Booked   (${dur}m + lunch blocked)"

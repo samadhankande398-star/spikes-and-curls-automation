@@ -17,6 +17,15 @@ Deno.serve(async (req) => {
 
     const salonId = body.salon_id || "spikes-n-curls-nashik";
     const source = body.source || "voice_ai";
+    const rawName = String(body.customer_name || "").trim();
+    const invalidNames = ["customer", "guest", "user", "caller", "unknown", "test"];
+
+    if (!rawName || invalidNames.includes(rawName.toLowerCase())) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "Please ask the caller for their actual name (do not pass 'Customer' or 'Guest')." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     // Respect owner's AI Call Assistant ON/OFF toggle for voice_ai requests
     if (source === "voice_ai") {
